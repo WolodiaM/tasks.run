@@ -9,19 +9,11 @@
 // Includes and some non-tweakable configuration
 //----------------------------------------
 // TODO: This uses too many headers. Maybe amalgamate headers further? It should be possible, maybe with a little script? Probably something like 10 lines of C to pack all headers together. I would need to modify headers to work (remove includes from ts-highlight.h and ts-highlight-print.h), but few manual changes for vendored headers are fine.
-// BUG: This need to inhibit color if printing to tty. It is probably easy - skip highlight and add some checks to 'color' and 'nocolor'
-#define SRC_NAME "tasks.c" /* Name of main source file */
 #define SRC_VERSION "v1.0" /* Version of app */
 #define TSTAMP_LEN 4/*year*/+2/*month*/+2/*day*/+1/*-*/+2/*hour*/+2/*minute*/+2/*second*/+1/*tz sign*/+2/*tz hour*/+2/*tz minute*/
-#define SELFREBUILD_BASE_ARGS CBUILD_CARGS_WARN, CBUILD_CARGS_DEBUG_GDB, "-O3"
-#ifdef TSHL
-	#define CBUILD_SELFREBUILD_ARGS SELFREBUILD_BASE_ARGS, CBUILD_CARGS_LIBINCLUDE("tree-sitter"), CBUILD_CARGS_LIBINCLUDE("pcre2-8"), CBUILD_CARGS_DEFINE("TSHL")
-	#include "ts-highlight-print.h"
-#else
-	#define CBUILD_SELFREBUILD_ARGS SELFREBUILD_BASE_ARGS
-#endif // TSHL
 #include "cbuild.h"
 #include "time.h"
+#include "ts-highlight-print.h"
 //----------------------------------------
 // Config
 //----------------------------------------
@@ -29,7 +21,7 @@
 #define DEFAULT_TASK_DIR "./tasks"
 #define TABSIZE 2
 //----------------------------------------
-// Small header part and some globals
+// Small header part
 //----------------------------------------
 // TODO: Take theme from here, clean it a bit (maybe do something with struct color_t) and then make it into separate header. It is useful to have a theme in a file from which I can copy it.
 typedef struct task_t {
@@ -64,6 +56,11 @@ typedef struct task_t {
 	} tags;
 	cbuild_sv_t header; // This owns memory, so leaks it. I do not care as it is static.
 } task_t;
+typedef struct {
+	task_t* data;
+	size_t size;
+	size_t capacity;
+} tasks_t;
 const char* TZ_SIGNS[TZ_SIGNS_COUNT] = {
 	[TZ_PLUS] = "+",
 	[TZ_MINUS] =  "-",
@@ -73,11 +70,6 @@ const char* ST_STATES[ST_STATES_COUNT] = {
 	[ST_CLOSED] = "C",
 	[ST_HOLD] = "H",
 };
-struct {
-	task_t* data;
-	size_t size;
-	size_t capacity;
-} tasks = {0};
 enum {
 	THEME_FG0,
 	THEME_FG1,
@@ -125,34 +117,30 @@ struct color_t { // This must be exactly same as 'struct tshl_color_t'
 	uint8_t b;
 };
 struct theme_t {
-	#ifdef TSHL
-		tshl_theme_t tshl;
-	#endif // TSHL
+	tshl_theme_t tshl;
 	struct color_t colors[THEME_NUM_COLORS];
 };
 //----------------------------------------
 // Configuration
 //----------------------------------------
-#ifdef TSHL
-	// This need to load tree-sitter language from parser. In general you should
-	// only modify first line to point to your installation directory for parsers.
-	// Currently it points to default directory used by NeoVim (as parsers are
-	// compatible).
-	TSLanguage* load_parser(cbuild_sv_t language) {
-		const char* lib = cbuild_temp_sprintf("%s/.local/share/nvim/site/parser/"CBuildSVFmt".so", getenv("HOME"), CBuildSVArg(language));
-		void* handle = dlopen(lib, RTLD_LAZY);
-		if (handle == NULL) return NULL;
-		TSLanguage* (*fn)(void) = dlsym(handle, cbuild_temp_sprintf("tree_sitter_"CBuildSVFmt, CBuildSVArg(language)));
-		if (fn == NULL) return NULL;
-		return fn();
-	}
-	// This need to return directory for queries (directory where '.scm' files are
-	// placed for that specific language). Currently it points to default directory
-	// used by NeoVim (as parsers are compatible).
-	const char* get_query_dir(cbuild_sv_t language) {
-		return cbuild_temp_sprintf("%s/.local/share/nvim/site/queries/"CBuildSVFmt, getenv("HOME"), CBuildSVArg(language));
-	}
-#endif // TSHL
+// This need to load tree-sitter language from parser. In general you should
+// only modify first line to point to your installation directory for parsers.
+// Currently it points to default directory used by NeoVim (as parsers are
+// compatible).
+TSLanguage* load_parser(cbuild_sv_t language) {
+	const char* lib = cbuild_temp_sprintf("%s/.local/share/nvim/site/parser/"CBuildSVFmt".so", getenv("HOME"), CBuildSVArg(language));
+	void* handle = dlopen(lib, RTLD_LAZY);
+	if (handle == NULL) return NULL;
+	TSLanguage* (*fn)(void) = dlsym(handle, cbuild_temp_sprintf("tree_sitter_"CBuildSVFmt, CBuildSVArg(language)));
+	if (fn == NULL) return NULL;
+	return fn();
+}
+// This need to return directory for queries (directory where '.scm' files are
+// placed for that specific language). Currently it points to default directory
+// used by NeoVim (as parsers are compatible).
+const char* get_query_dir(cbuild_sv_t language) {
+	return cbuild_temp_sprintf("%s/.local/share/nvim/site/queries/"CBuildSVFmt, getenv("HOME"), CBuildSVArg(language));
+}
 #pragma region Theme (struct theme THEME;)
 // TODO: Add some simpler way to define colors, maybe via macro?
 #define GruvboxBG0           { .r = 0x28, .g = 0x28, .b = 0x28 }
@@ -198,322 +186,320 @@ struct theme_t {
 #define GruvboxDarkAqua      { .r = 0x49, .g = 0x50, .b = 0x3B }
 #define GruvboxGray          { .r = 0x92, .g = 0x83, .b = 0x74 }
 struct theme_t THEME = {
-	#ifdef TSHL
-		.tshl = {
-			[TSHL_DEFAULT] = {
-				.fg = GruvboxFG1,
-			},
-			[TSHL_VARIABLE] = {
-				.fg = GruvboxFG1,
-			},
-			[TSHL_VARIABLE_BUILTIN] = {
-				.fg = GruvboxOrange,
-			},
-			[TSHL_VARIABLE_PARAMETER] = {
-				.fg = GruvboxBlue,
-			},
-			[TSHL_VARIABLE_PARAMETER_BUILTIN] = {
-				.fg = GruvboxOrange,
-			},
-			[TSHL_VARIABLE_MEMBER] = {
-				.fg = GruvboxBlue,
-			},
-			[TSHL_CONSTANT] = {
-				.fg = GruvboxPurple,
-			},
-			[TSHL_CONSTANT_BUILTIN] = {
-				.fg = GruvboxOrange,
-			},
-			[TSHL_CONSTANT_MACRO] = {
-				.fg = GruvboxAqua,
-			},
-			[TSHL_MODULE] = {
-				.fg = GruvboxFG1,
-			},
-			[TSHL_MODULE_BUILTIN] = {
-				.fg = GruvboxOrange,
-			},
-			[TSHL_LABEL] = {
-				.fg = GruvboxRed,
-			},
-			[TSHL_STRING] = {
-				.fg = GruvboxGreen,
-				.italic = TSHL_THEME_TRUE,
-			},
-			[TSHL_STRING_DOCUMENTATION] = {
-				.fg = GruvboxGreen,
-				.italic = TSHL_THEME_TRUE,
-			},
-			[TSHL_STRING_REGEXP] = {
-				.fg = GruvboxGreen,
-				.italic = TSHL_THEME_TRUE,
-			},
-			[TSHL_STRING_ESCAPE] = {
-				.fg = GruvboxOrange,
-			},
-			[TSHL_STRING_SPECIAL] = {
-				.fg = GruvboxOrange,
-			},
-			[TSHL_STRING_SPECIAL_SYMBOL] = {
-				.fg = GruvboxBlue,
-			},
-			[TSHL_STRING_SPECIAL_PATH] = {
-				.fg = GruvboxBlue,
-				.underline = TSHL_THEME_TRUE,
-			},
-			[TSHL_STRING_SPECIAL_URL] = {
-				.fg = GruvboxBlue,
-				.underline = TSHL_THEME_TRUE,
-			},
-			[TSHL_CHARACTER] = {
-				.fg = GruvboxPurple,
-			},
-			[TSHL_CHARACTER_SPECIAL] = {
-				.fg = GruvboxOrange,
-			},
-			[TSHL_BOOLEAN] = {
-				.fg = GruvboxPurple,
-			},
-			[TSHL_NUMBER] = {
-				.fg = GruvboxPurple,
-			},
-			[TSHL_NUMBER_FLOAT] = {
-				.fg = GruvboxPurple,
-			},
-			[TSHL_TYPE] = {
-				.fg = GruvboxYellow,
-			},
-			[TSHL_TYPE_BUILTIN] = {
-				.fg = GruvboxYellow,
-			},
-			[TSHL_TYPE_DEFINITION] = {
-				.fg = GruvboxYellow,
-			},
-			[TSHL_ATTRIBUTE] = {
-				.fg = GruvboxAqua,
-			},
-			[TSHL_ATTRIBUTE_BUILTIN] = {
-				.fg = GruvboxOrange,
-			},
-			[TSHL_PROPERTY] = {
-				.fg = GruvboxBlue,
-			},
-			[TSHL_FUNCTION] = {
-				.fg = GruvboxGreen,
-				.bold = TSHL_THEME_TRUE,
-			},
-			[TSHL_FUNCTION_BUILTIN] = {
-				.fg = GruvboxOrange,
-			},
-			[TSHL_FUNCTION_CALL] = {
-				.fg = GruvboxGreen,
-				.bold = TSHL_THEME_TRUE,
-			},
-			[TSHL_FUNCTION_MACRO] = {
-				.fg = GruvboxAqua,
-			},
-			[TSHL_FUNCTION_METHOD] = {
-				.fg = GruvboxGreen,
-				.bold = TSHL_THEME_TRUE,
-			},
-			[TSHL_FUNCTION_METHOD_CALL] = {
-				.fg = GruvboxGreen,
-				.bold = TSHL_THEME_TRUE,
-			},
-			[TSHL_CONSTRUCTOR] = {
-				.fg = GruvboxOrange,
-			},
-			[TSHL_OPERATOR] = {
-				.fg = GruvboxOrange,
-			},
-			[TSHL_KEYWORD] = {
-				.fg = GruvboxRed,
-			},
-			[TSHL_KEYWORD_COROUTINE] = {
-				.fg = GruvboxRed,
-			},
-			[TSHL_KEYWORD_FUNCTION] = {
-				.fg = GruvboxRed,
-			},
-			[TSHL_KEYWORD_OPERATOR] = {
-				.fg = GruvboxRed,
-			},
-			[TSHL_KEYWORD_IMPORT] = {
-				.fg = GruvboxAqua,
-			},
-			[TSHL_KEYWORD_TYPE] = {
-				.fg = GruvboxRed,
-			},
-			[TSHL_KEYWORD_MODIFIER] = {
-				.fg = GruvboxRed,
-			},
-			[TSHL_KEYWORD_REPEAT] = {
-				.fg = GruvboxRed,
-			},
-			[TSHL_KEYWORD_RETURN] = {
-				.fg = GruvboxRed,
-			},
-			[TSHL_KEYWORD_DEBUG] = {
-				.fg = GruvboxOrange,
-			},
-			[TSHL_KEYWORD_EXCEPTION] = {
-				.fg = GruvboxRed,
-			},
-			[TSHL_KEYWORD_CONDITIONAL] = {
-				.fg = GruvboxRed,
-			},
-			[TSHL_KEYWORD_CONDITIONAL_TERNARY] = {
-				.fg = GruvboxRed,
-			},
-			[TSHL_KEYWORD_DIRECTIVE] = {
-				.fg = GruvboxAqua,
-			},
-			[TSHL_KEYWORD_DIRECTIVE_DEFINE] = {
-				.fg = GruvboxAqua,
-			},
-			[TSHL_PUNCTUATION_DELIMITER] = {
-				.fg = GruvboxOrange,
-			},
-			[TSHL_PUNCTUATION_BRACKET] = {
-				.fg = GruvboxOrange,
-			},
-			[TSHL_PUNCTUATION_SPECIAL] = {
-				.fg = GruvboxOrange,
-			},
-			[TSHL_COMMENT] = {
-				.fg = GruvboxGray,
-				.italic = TSHL_THEME_TRUE,
-			},
-			[TSHL_COMMENT_DOCUMENTATION] = {
-				.fg = GruvboxGray,
-				.italic = TSHL_THEME_TRUE,
-			},
-			[TSHL_COMMENT_ERROR] = {
-				.fg = GruvboxBG0,
-				.bg = GruvboxRed,
-				.hasbg = true,
-			},
-			[TSHL_COMMENT_WARNING] = {
-				.fg = GruvboxRed,
-				.bold = TSHL_THEME_TRUE,
-			},
-			[TSHL_COMMENT_TODO] = {
-				.fg = GruvboxBG0,
-				.bg = GruvboxYellow,
-				.hasbg = true,
-				.bold = TSHL_THEME_TRUE,
-				.italic = TSHL_THEME_TRUE,
-			},
-			[TSHL_COMMENT_NOTE] = {
-				.fg = GruvboxOrange,
-			},
-			[TSHL_MARKUP_STRONG] = {
-				.bold = TSHL_THEME_TRUE,
-				.nofg = true,
-			},
-			[TSHL_MARKUP_ITALIC] = {
-				.italic = TSHL_THEME_TRUE,
-				.nofg = true,
-			},
-			[TSHL_MARKUP_STRIKETHROUGH] = {
-				.strikethrough = TSHL_THEME_TRUE,
-				.nofg = true,
-			},
-			[TSHL_MARKUP_UNDERLINE] = {
-				.underline = TSHL_THEME_TRUE,
-				.nofg = true,
-			},
-			[TSHL_MARKUP_HEADING] = {
-				.fg = GruvboxGreen,
-				.bold = TSHL_THEME_TRUE,
-			},
-			[TSHL_MARKUP_HEADING_1] = {
-				.fg = GruvboxGreen,
-				.bold = TSHL_THEME_TRUE,
-			},
-			[TSHL_MARKUP_HEADING_2] = {
-				.fg = GruvboxGreen,
-				.bold = TSHL_THEME_TRUE,
-			},
-			[TSHL_MARKUP_HEADING_3] = {
-				.fg = GruvboxGreen,
-				.bold = TSHL_THEME_TRUE,
-			},
-			[TSHL_MARKUP_HEADING_4] = {
-				.fg = GruvboxGreen,
-				.bold = TSHL_THEME_TRUE,
-			},
-			[TSHL_MARKUP_HEADING_5] = {
-				.fg = GruvboxGreen,
-				.bold = TSHL_THEME_TRUE,
-			},
-			[TSHL_MARKUP_HEADING_6] = {
-				.fg = GruvboxGreen,
-				.bold = TSHL_THEME_TRUE,
-			},
-			[TSHL_MARKUP_QUOTE] = {
-				.nofg = true,
-			},
-			[TSHL_MARKUP_MATH] = {
-				.fg = GruvboxOrange,
-			},
-			[TSHL_MARKUP_LINK] = {
-				.fg = GruvboxBlue,
-				.underline = TSHL_THEME_TRUE,
-			},
-			[TSHL_MARKUP_LINK_LABEL] = {
-				.fg = GruvboxOrange,
-			},
-			[TSHL_MARKUP_LINK_URL] = {
-				.fg = GruvboxBlue,
-				.underline = TSHL_THEME_TRUE,
-			},
-			[TSHL_MARKUP_RAW] = {
-				.fg = GruvboxGreen,
-				.italic = TSHL_THEME_TRUE,
-			},
-			[TSHL_MARKUP_RAW_BLOCK] = {
-				.fg = GruvboxGreen,
-				.italic = TSHL_THEME_TRUE,
-			},
-			[TSHL_MARKUP_LIST] = {
-				.fg = GruvboxOrange,
-			},
-			[TSHL_MARKUP_LIST_CHECKED] = {
-				.fg = GruvboxGreen,
-			},
-			[TSHL_MARKUP_LIST_UNCHECKED] = {
-				.fg = GruvboxGray,
-			},
-			[TSHL_DIFF_PLUS] = {
-				.bg = GruvboxDarkGreen,
-				.hasbg = true,
-				.nofg = true,
-			},
-			[TSHL_DIFF_MINUS] = {
-				.bg = GruvboxDarkRed,
-				.hasbg = true,
-				.nofg = true,
-			},
-			[TSHL_DIFF_DELTA] = {
-				.bg = GruvboxDarkAqua,
-				.hasbg = true,
-				.nofg = true,
-			},
-			[TSHL_TAG] = {
-				.fg = GruvboxOrange,
-			},
-			[TSHL_TAG_BUILTIN] = {
-				.fg = GruvboxOrange,
-			},
-			[TSHL_TAG_ATTRIBUTE] = {
-				.fg = GruvboxBlue,
-			},
-			[TSHL_TAG_DELIMITER] = {
-				.fg = GruvboxOrange,
-			},
+	.tshl = {
+		[TSHL_DEFAULT] = {
+			.fg = GruvboxFG1,
 		},
-	#endif // TSHL
+		[TSHL_VARIABLE] = {
+			.fg = GruvboxFG1,
+		},
+		[TSHL_VARIABLE_BUILTIN] = {
+			.fg = GruvboxOrange,
+		},
+		[TSHL_VARIABLE_PARAMETER] = {
+			.fg = GruvboxBlue,
+		},
+		[TSHL_VARIABLE_PARAMETER_BUILTIN] = {
+			.fg = GruvboxOrange,
+		},
+		[TSHL_VARIABLE_MEMBER] = {
+			.fg = GruvboxBlue,
+		},
+		[TSHL_CONSTANT] = {
+			.fg = GruvboxPurple,
+		},
+		[TSHL_CONSTANT_BUILTIN] = {
+			.fg = GruvboxOrange,
+		},
+		[TSHL_CONSTANT_MACRO] = {
+			.fg = GruvboxAqua,
+		},
+		[TSHL_MODULE] = {
+			.fg = GruvboxFG1,
+		},
+		[TSHL_MODULE_BUILTIN] = {
+			.fg = GruvboxOrange,
+		},
+		[TSHL_LABEL] = {
+			.fg = GruvboxRed,
+		},
+		[TSHL_STRING] = {
+			.fg = GruvboxGreen,
+			.italic = TSHL_THEME_TRUE,
+		},
+		[TSHL_STRING_DOCUMENTATION] = {
+			.fg = GruvboxGreen,
+			.italic = TSHL_THEME_TRUE,
+		},
+		[TSHL_STRING_REGEXP] = {
+			.fg = GruvboxGreen,
+			.italic = TSHL_THEME_TRUE,
+		},
+		[TSHL_STRING_ESCAPE] = {
+			.fg = GruvboxOrange,
+		},
+		[TSHL_STRING_SPECIAL] = {
+			.fg = GruvboxOrange,
+		},
+		[TSHL_STRING_SPECIAL_SYMBOL] = {
+			.fg = GruvboxBlue,
+		},
+		[TSHL_STRING_SPECIAL_PATH] = {
+			.fg = GruvboxBlue,
+			.underline = TSHL_THEME_TRUE,
+		},
+		[TSHL_STRING_SPECIAL_URL] = {
+			.fg = GruvboxBlue,
+			.underline = TSHL_THEME_TRUE,
+		},
+		[TSHL_CHARACTER] = {
+			.fg = GruvboxPurple,
+		},
+		[TSHL_CHARACTER_SPECIAL] = {
+			.fg = GruvboxOrange,
+		},
+		[TSHL_BOOLEAN] = {
+			.fg = GruvboxPurple,
+		},
+		[TSHL_NUMBER] = {
+			.fg = GruvboxPurple,
+		},
+		[TSHL_NUMBER_FLOAT] = {
+			.fg = GruvboxPurple,
+		},
+		[TSHL_TYPE] = {
+			.fg = GruvboxYellow,
+		},
+		[TSHL_TYPE_BUILTIN] = {
+			.fg = GruvboxYellow,
+		},
+		[TSHL_TYPE_DEFINITION] = {
+			.fg = GruvboxYellow,
+		},
+		[TSHL_ATTRIBUTE] = {
+			.fg = GruvboxAqua,
+		},
+		[TSHL_ATTRIBUTE_BUILTIN] = {
+			.fg = GruvboxOrange,
+		},
+		[TSHL_PROPERTY] = {
+			.fg = GruvboxBlue,
+		},
+		[TSHL_FUNCTION] = {
+			.fg = GruvboxGreen,
+			.bold = TSHL_THEME_TRUE,
+		},
+		[TSHL_FUNCTION_BUILTIN] = {
+			.fg = GruvboxOrange,
+		},
+		[TSHL_FUNCTION_CALL] = {
+			.fg = GruvboxGreen,
+			.bold = TSHL_THEME_TRUE,
+		},
+		[TSHL_FUNCTION_MACRO] = {
+			.fg = GruvboxAqua,
+		},
+		[TSHL_FUNCTION_METHOD] = {
+			.fg = GruvboxGreen,
+			.bold = TSHL_THEME_TRUE,
+		},
+		[TSHL_FUNCTION_METHOD_CALL] = {
+			.fg = GruvboxGreen,
+			.bold = TSHL_THEME_TRUE,
+		},
+		[TSHL_CONSTRUCTOR] = {
+			.fg = GruvboxOrange,
+		},
+		[TSHL_OPERATOR] = {
+			.fg = GruvboxOrange,
+		},
+		[TSHL_KEYWORD] = {
+			.fg = GruvboxRed,
+		},
+		[TSHL_KEYWORD_COROUTINE] = {
+			.fg = GruvboxRed,
+		},
+		[TSHL_KEYWORD_FUNCTION] = {
+			.fg = GruvboxRed,
+		},
+		[TSHL_KEYWORD_OPERATOR] = {
+			.fg = GruvboxRed,
+		},
+		[TSHL_KEYWORD_IMPORT] = {
+			.fg = GruvboxAqua,
+		},
+		[TSHL_KEYWORD_TYPE] = {
+			.fg = GruvboxRed,
+		},
+		[TSHL_KEYWORD_MODIFIER] = {
+			.fg = GruvboxRed,
+		},
+		[TSHL_KEYWORD_REPEAT] = {
+			.fg = GruvboxRed,
+		},
+		[TSHL_KEYWORD_RETURN] = {
+			.fg = GruvboxRed,
+		},
+		[TSHL_KEYWORD_DEBUG] = {
+			.fg = GruvboxOrange,
+		},
+		[TSHL_KEYWORD_EXCEPTION] = {
+			.fg = GruvboxRed,
+		},
+		[TSHL_KEYWORD_CONDITIONAL] = {
+			.fg = GruvboxRed,
+		},
+		[TSHL_KEYWORD_CONDITIONAL_TERNARY] = {
+			.fg = GruvboxRed,
+		},
+		[TSHL_KEYWORD_DIRECTIVE] = {
+			.fg = GruvboxAqua,
+		},
+		[TSHL_KEYWORD_DIRECTIVE_DEFINE] = {
+			.fg = GruvboxAqua,
+		},
+		[TSHL_PUNCTUATION_DELIMITER] = {
+			.fg = GruvboxOrange,
+		},
+		[TSHL_PUNCTUATION_BRACKET] = {
+			.fg = GruvboxOrange,
+		},
+		[TSHL_PUNCTUATION_SPECIAL] = {
+			.fg = GruvboxOrange,
+		},
+		[TSHL_COMMENT] = {
+			.fg = GruvboxGray,
+			.italic = TSHL_THEME_TRUE,
+		},
+		[TSHL_COMMENT_DOCUMENTATION] = {
+			.fg = GruvboxGray,
+			.italic = TSHL_THEME_TRUE,
+		},
+		[TSHL_COMMENT_ERROR] = {
+			.fg = GruvboxBG0,
+			.bg = GruvboxRed,
+			.hasbg = true,
+		},
+		[TSHL_COMMENT_WARNING] = {
+			.fg = GruvboxRed,
+			.bold = TSHL_THEME_TRUE,
+		},
+		[TSHL_COMMENT_TODO] = {
+			.fg = GruvboxBG0,
+			.bg = GruvboxYellow,
+			.hasbg = true,
+			.bold = TSHL_THEME_TRUE,
+			.italic = TSHL_THEME_TRUE,
+		},
+		[TSHL_COMMENT_NOTE] = {
+			.fg = GruvboxOrange,
+		},
+		[TSHL_MARKUP_STRONG] = {
+			.bold = TSHL_THEME_TRUE,
+			.nofg = true,
+		},
+		[TSHL_MARKUP_ITALIC] = {
+			.italic = TSHL_THEME_TRUE,
+			.nofg = true,
+		},
+		[TSHL_MARKUP_STRIKETHROUGH] = {
+			.strikethrough = TSHL_THEME_TRUE,
+			.nofg = true,
+		},
+		[TSHL_MARKUP_UNDERLINE] = {
+			.underline = TSHL_THEME_TRUE,
+			.nofg = true,
+		},
+		[TSHL_MARKUP_HEADING] = {
+			.fg = GruvboxGreen,
+			.bold = TSHL_THEME_TRUE,
+		},
+		[TSHL_MARKUP_HEADING_1] = {
+			.fg = GruvboxGreen,
+			.bold = TSHL_THEME_TRUE,
+		},
+		[TSHL_MARKUP_HEADING_2] = {
+			.fg = GruvboxGreen,
+			.bold = TSHL_THEME_TRUE,
+		},
+		[TSHL_MARKUP_HEADING_3] = {
+			.fg = GruvboxGreen,
+			.bold = TSHL_THEME_TRUE,
+		},
+		[TSHL_MARKUP_HEADING_4] = {
+			.fg = GruvboxGreen,
+			.bold = TSHL_THEME_TRUE,
+		},
+		[TSHL_MARKUP_HEADING_5] = {
+			.fg = GruvboxGreen,
+			.bold = TSHL_THEME_TRUE,
+		},
+		[TSHL_MARKUP_HEADING_6] = {
+			.fg = GruvboxGreen,
+			.bold = TSHL_THEME_TRUE,
+		},
+		[TSHL_MARKUP_QUOTE] = {
+			.nofg = true,
+		},
+		[TSHL_MARKUP_MATH] = {
+			.fg = GruvboxOrange,
+		},
+		[TSHL_MARKUP_LINK] = {
+			.fg = GruvboxBlue,
+			.underline = TSHL_THEME_TRUE,
+		},
+		[TSHL_MARKUP_LINK_LABEL] = {
+			.fg = GruvboxOrange,
+		},
+		[TSHL_MARKUP_LINK_URL] = {
+			.fg = GruvboxBlue,
+			.underline = TSHL_THEME_TRUE,
+		},
+		[TSHL_MARKUP_RAW] = {
+			.fg = GruvboxGreen,
+			.italic = TSHL_THEME_TRUE,
+		},
+		[TSHL_MARKUP_RAW_BLOCK] = {
+			.fg = GruvboxGreen,
+			.italic = TSHL_THEME_TRUE,
+		},
+		[TSHL_MARKUP_LIST] = {
+			.fg = GruvboxOrange,
+		},
+		[TSHL_MARKUP_LIST_CHECKED] = {
+			.fg = GruvboxGreen,
+		},
+		[TSHL_MARKUP_LIST_UNCHECKED] = {
+			.fg = GruvboxGray,
+		},
+		[TSHL_DIFF_PLUS] = {
+			.bg = GruvboxDarkGreen,
+			.hasbg = true,
+			.nofg = true,
+		},
+		[TSHL_DIFF_MINUS] = {
+			.bg = GruvboxDarkRed,
+			.hasbg = true,
+			.nofg = true,
+		},
+		[TSHL_DIFF_DELTA] = {
+			.bg = GruvboxDarkAqua,
+			.hasbg = true,
+			.nofg = true,
+		},
+		[TSHL_TAG] = {
+			.fg = GruvboxOrange,
+		},
+		[TSHL_TAG_BUILTIN] = {
+			.fg = GruvboxOrange,
+		},
+		[TSHL_TAG_ATTRIBUTE] = {
+			.fg = GruvboxBlue,
+		},
+		[TSHL_TAG_DELIMITER] = {
+			.fg = GruvboxOrange,
+		},
+	},
 	.colors = {
 		[THEME_FG0]            = GruvboxFG0,
 		[THEME_FG1]            = GruvboxFG1,
@@ -565,10 +551,23 @@ cbuild_sv_t cbuild_sv_memdup(cbuild_sv_t sv) {
 	sv.data = d;
 	return sv;
 }
+static inline bool has_color(void) {
+	if (cbuild_flag_get_flag("no-color")) return false;
+	if (cbuild_flag_get_flag("color")) return true;
+	const char* nocolor_env = getenv("NO_COLOR");
+	if (nocolor_env && nocolor_env[0] != '\0') return false;
+	if (!isatty(STDOUT_FILENO)) return false;
+	// NOTE: Probably here we should check for $TERM. But it is a mess and I does
+	// not want to just check for presence of xterm. So, I need to parse termcap,
+	// and it is more complex than I want to write here.
+	return true;
+}
 static inline void color(struct color_t c) {
+	if (!has_color()) return;
 	printf(CBUILD_TERM_FG24dyn, c.r, c.g, c.b);
 }
 static inline void nocolor(void) {
+	if (!has_color()) return;
 	struct color_t c = THEME.colors[THEME_FG1];
 	color(c);
 }
@@ -578,13 +577,39 @@ static inline const char* task_uid(task_t* t) {
 		t->ts.hour, t->ts.minute, t->ts.second,
 		TZ_SIGNS[t->tz.sign], t->tz.hour, t->tz.minute);
 }
+static inline const char* shell_escape(const char* msg) {
+	cbuild_sb_t buff = {0};
+	for (const char* c = msg; *c; c++) {
+		if (*c == '\\' || *c == '\"' || *c == '$' || *c == '`' || *c == '!' || *c == '~') {
+			cbuild_da_append(&buff, '\\');
+		}
+		cbuild_da_append(&buff, *c);
+	}
+	const char* ret = cbuild_sv_to_cstr_temp(cbuild_sb_to_sv(buff));
+	cbuild_da_clear(&buff);
+	return ret;
+}
+bool sv_is_num(cbuild_sv_t* sv) {
+	cbuild_span_foreach(sv, c) if (!isdigit(*c)) return false;
+	return true;
+}
+uint64_t sv_as_num(cbuild_sv_t* sv) {
+	uint64_t val = 0;
+	cbuild_span_foreach(sv, c) val = (val * 10 + (uint64_t)(*c - '0'));
+	return val;
+}
 //----------------------------------------
 // Parse tasks
 //----------------------------------------
 #pragma region Parser (bool task_walker(cbuild_dir_walk_func_args_t);)
 // TODO: Somehow log parsing error ;)
+struct task_walker_ctx_t {
+	const char* base;
+	tasks_t* tasks;
+};
 bool task_walker(cbuild_dir_walk_func_args_t args) {
-	cbuild_sv_t base = cbuild_sv_from_cstr(args.context);
+	struct task_walker_ctx_t* ctx = args.context;
+	cbuild_sv_t base = cbuild_sv_from_cstr(ctx->base);
 	cbuild_sv_t path = cbuild_sv_from_cstr(args.path);
 	if (cbuild_sv_prefix(base, path)) return true;
 	if (cbuild_sv_cmp(base, path) == 0) return true;
@@ -770,7 +795,7 @@ bool task_walker(cbuild_dir_walk_func_args_t args) {
 	success:
 		cbuild_da_clear(&file_sb);
 	}
-	cbuild_da_append(&tasks, t);
+	cbuild_da_append(ctx->tasks, t);
 	return true;
 }
 #pragma endregion parser
@@ -828,9 +853,8 @@ bool create_task(const char* base) {
 	if (getenv("EDITOR")) {
 		cbuild_cmd_t editor = {0};
 		cbuild_da_append_many(&editor, "sh", "-c");
-		// TODO: Perform shell escaping.
-		cbuild_da_append(&editor, cbuild_temp_sprintf("%s '%s/%s/task.md'",
-				getenv("EDITOR"), base, timestamp));
+		cbuild_da_append(&editor, cbuild_temp_sprintf("%s \"%s\"", getenv("EDITOR"),
+				shell_escape(cbuild_temp_sprintf("%s/%s/task.md", base, timestamp))));
 		if (!cbuild_cmd_run(&editor)) return false;
 		cbuild_da_clear(&editor);
 	}
@@ -841,21 +865,12 @@ bool create_task(const char* base) {
 //----------------------------------------
 // Small DSL used for filtering
 //----------------------------------------
-#pragma region Filtering DSL (typedef struct dsl_stack_t; bool sv_is_num(cbuild_sv_t* sv); bool sv_as_num(cbuild_sv_t* sv); int eval_dsl(task_t* task);)
+#pragma region Filtering DSL (int eval_dsl(task_t* task);)
 typedef struct {
 	uint64_t* data;
 	size_t size;
 	size_t capacity;
 } dsl_stack_t;
-bool sv_is_num(cbuild_sv_t* sv) {
-	cbuild_span_foreach(sv, c) if (!isdigit(*c)) return false;
-	return true;
-}
-uint64_t sv_as_num(cbuild_sv_t* sv) {
-	uint64_t val = 0;
-	cbuild_span_foreach(sv, c) val = (val * 10 + (uint64_t)(*c - '0'));
-	return val;
-}
 int eval_dsl(task_t* task) {
 	cbuild_arglist_t* args = cbuild_flag_get_flag("filter");
 	if (args == NULL) return 0;
@@ -977,8 +992,9 @@ int eval_dsl(task_t* task) {
 }
 #pragma endregion
 //----------------------------------------
-// Print tasks
+// Task management (mostly callbacks for subcommands and their helpers)
 //----------------------------------------
+#pragma region Task management (void print_task(task_t* task); bool cat_task(const char* base, tshl_t* tshl, task_t* task); bool dir_task(const char* base, task_t* task);)
 void print_task(task_t* t) {
 	color(THEME.colors[THEME_RED]);
 	printf("%04u%02d%02d", t->ts.year, t->ts.month, t->ts.day);
@@ -1005,19 +1021,19 @@ void print_task(task_t* t) {
 	}
 	printf("]: ");
 	color(THEME.colors[THEME_GREEN]);
-	printf(CBUILD_TERM_BOLD);
+	if (has_color()) printf(CBUILD_TERM_BOLD);
 	printf(CBuildSVFmt, CBuildSVArg(t->header));
-	printf(CBUILD_TERM_RESET);
+	if (has_color()) printf(CBUILD_TERM_RESET);
 	nocolor();
 	printf("\n");
 }
 bool cat_task_writechar(char c, void* ctx) {
-  CBUILD_UNUSED(ctx);
-  return putchar(c) != EOF;
+	CBUILD_UNUSED(ctx);
+	return putchar(c) != EOF;
 }
 bool cat_task_writecstr(const char* str, void* ctx) {
-  CBUILD_UNUSED(ctx);
-  return printf("%s", str) >= 0;
+	CBUILD_UNUSED(ctx);
+	return printf("%s", str) >= 0;
 }
 static inline void task_header_short(task_t* task) {
 	printf("Task ");
@@ -1031,12 +1047,16 @@ bool cat_task(const char* base, tshl_t* tshl, task_t* task) {
 	task_header_short(task);
 	cbuild_sb_t file = {0};
 	if (!cbuild_file_read(path, &file)) return false;
-	tshl_metadata_t* meta = tshl_highlight(tshl, cbuild_sb_to_sv(file), cbuild_sv_from_lit("markdown"));
-	if (!tshl_meta_to_ansi(meta, cbuild_sb_to_sv(file), THEME.tshl, (tshl_printer_t){
-		.writechar = cat_task_writechar,
-		.writecstr = cat_task_writecstr,
-	})) {
-		return 1;
+	if (has_color()) {
+		tshl_metadata_t* meta = tshl_highlight(tshl, cbuild_sb_to_sv(file), cbuild_sv_from_lit("markdown"));
+		if (!tshl_meta_to_ansi(meta, cbuild_sb_to_sv(file), THEME.tshl, (tshl_printer_t){
+					.writechar = cat_task_writechar,
+					.writecstr = cat_task_writecstr,
+				})) {
+			return 1;
+		}
+	} else {
+		printf(CBuildSBFmt, CBuildSBArg(file));
 	}
 	cbuild_da_clear(&file);
 	return true;
@@ -1065,11 +1085,53 @@ bool dir_task(const char* base, task_t* task) {
 	if (!cbuild_dir_walk(path, dir_task_walker)) return false;
 	return true;
 }
+#pragma endregion
 //----------------------------------------
 // Main
 //----------------------------------------
-void tasks_help(const char *app_name) {
-	printf("Usage: %s [OPTIONS] <subcommand>\n", app_name);
+// Few globals for help
+const char FILTER_DSL[] = {
+	#embed "filter-dsl-spec.txt"
+	, '\0'};
+const char TASK_SPEC[] = {
+	#embed "task-format-spec.txt"
+	, '\0'};
+// // List of subcommands
+// struct {
+// 	const char* name;
+// 	const char* desc;
+// 	void (*args)(void);
+// 	bool (*pre)(void); // Can be NULL
+// 	bool (*loop)(task_t* task);
+// 	bool (*post)(void); // Can be NULL
+// } SUBCOMMANDS[] = {
+// 	{
+// 		.name = "ls",
+// 		.desc = "Create new task. Uses '$EDITOR' to write task file.",
+// 	},
+// };
+// Task list
+tasks_t TASKS = {0};
+// Help and version printrs
+void tasks_help_base(const char *app_name) {
+	printf("Usage: %s [OPTIONS] <subcommand> [SUBCOMMAND-OPTIONS]\n", app_name);
+	cbuild_flag_print_help();
+	printf("Subcommands:\n");
+	printf("  ls      List all tasks. Can use filtering to list only some subset.\n");
+	printf("  new     Create new task. Uses '$EDITOR' to write task file.\n");
+	printf("  cat     Print task file (task.md) with highlighting.\n");
+	printf("  edit    Edit task file (task.md) with '$EDITOR'.\n");
+	printf("  dir     List all files in task directory recursively.\n");
+	printf("%s", TASK_SPEC);
+}
+void tasks_help_new(const char *app_name) {
+	printf("Usage: %s [OPTIONS] new [SUBCOMMAND-OPTIONS]\n", app_name);
+	cbuild_flag_print_help();
+	printf("%s", FILTER_DSL);
+}
+const char* HELP_SUBCMD = NULL;
+void tasks_help_action(const char *app_name) {
+	printf("Usage: %s [OPTIONS] %s [SUBCOMMAND-OPTIONS]\n", app_name, HELP_SUBCMD);
 	cbuild_flag_print_help();
 }
 void tasks_version(const char *app_name) {
@@ -1077,37 +1139,52 @@ void tasks_version(const char *app_name) {
 	printf("tasks.c "SRC_VERSION" by WolodiaM\n");
 	printf("License: GPL-3.0-or-later\n");
 }
+// Main function
 int main(int argc, char** argv) {
-	// Rebuild if possible
-	if (cbuild_file_check(SRC_NAME) && cbuild_file_check("cbuild.h") &&
-		cbuild_file_check("ts-highlight.h") && cbuild_file_check("ts-highlight-print.h")) {
-		cbuild_selfrebuild(argc, argv);
-	}
 	// Setup CLI flag parser
-	cbuild_flag_set_option(CBUILD_FLAG_HELP_HOOK, tasks_help);
+	cbuild_flag_set_option(CBUILD_FLAG_HELP_HOOK, tasks_help_base);
 	cbuild_flag_set_option(CBUILD_FLAG_VERSION_HOOK, tasks_version);
 	cbuild_flag_new("base-dir", .short_option = 'B', .num_arguments = 1, .argument_desc = "path",
 		.desc = "Set base directory to search for tasks. Default value is '"DEFAULT_TASK_DIR"'.");
-	cbuild_flag_new("priority", .num_arguments = 1, .argument_desc = "number",
-		.desc = "Priority value. Used by 'new' subcommand with default value is "__CBUILD_XSTRINGIFY(DEFAULT_PRIORITY)" to set priority of new task.");
-	cbuild_flag_new("tags", .num_arguments = -1, .argument_desc = "number",
-		.desc = "Tags for 'new' subcommand. Default value is an empty list.");
-	cbuild_flag_new("filter", .short_option = 'f', .num_arguments = 1, .argument_desc = "DSL",
-		.desc = "Filtering DSL.");
-	cbuild_flag_new("uid", .short_option = 'i', .num_arguments = 1, .argument_desc = "ID",
-		.desc = "Task ID (datestamp+timestamp+timezone). Overrides '--filter' option.");
+	cbuild_flag_new("color", .desc = "Enabled colors (default). Override $NO_COLOR and tty check.");
+	cbuild_flag_new("no-color", .desc = "Disable colors. Override '--color'.");
 	// Parse flags
-	cbuild_flag_parse(argc, argv);
+	cbuild_flag_parse(argc, argv, .subcommands = true);
 	// Decode some flags
 	const char* base = "tasks";
 	if (cbuild_flag_get_flag("base-dir")) base = cbuild_flag_get_flag("base-dir")->data[0];
 	base = cbuild_path_normalize(base);
 	// Decode subcommand
 	cbuild_arglist_t* pargs = cbuild_flag_get_pargs();
-	const char* cmd = "ls";
-	if (pargs->size > 0) {
-		cmd = *cbuild_span_first(pargs);
+	if (pargs->size == 0) {
+		cbuild_log_error("Subcommand is required.");
+		tasks_help_base(cbuild_flag_app_name());
+		return 1;
 	}
+	const char* cmd = *cbuild_span_first(pargs);
+	cbuild_arglist_t subcmd_args = {0};
+	cbuild_span_foreach(pargs, arg) cbuild_da_append(&subcmd_args, *arg);
+	// Register flags based on subcommand
+	if (strcmp(cmd, "new") == 0) {
+		cbuild_flag_set_option(CBUILD_FLAG_HELP_HOOK, tasks_help_new);
+		cbuild_flag_new("priority", .num_arguments = 1, .argument_desc = "number",
+			.group = "Subcommand flags",
+			.desc = "Priority value. Used by 'new' subcommand with default value is "__CBUILD_XSTRINGIFY(DEFAULT_PRIORITY)" to set priority of new task.");
+		cbuild_flag_new("tags", .num_arguments = -1, .argument_desc = "number",
+			.group = "Subcommand flags",
+			.desc = "Tags for 'new' subcommand. Default value is an empty list.");
+	} else {
+		HELP_SUBCMD = cmd;
+		cbuild_flag_set_option(CBUILD_FLAG_HELP_HOOK, tasks_help_action);
+		cbuild_flag_new("filter", .short_option = 'f', .num_arguments = 1,
+			.argument_desc = "DSL", .group = "Subcommand flags", .desc = "Filtering DSL.");
+		cbuild_flag_new("uid", .short_option = 'i', .num_arguments = 1, .argument_desc = "ID",
+			.group = "Subcommand flags",
+			.desc = "Task ID (datestamp+timestamp+timezone). Overrides '--filter' option.");
+	}
+	cbuild_flag_parse((int)subcmd_args.size, subcmd_args.data,
+		.keep_argv0 = true, .reset_pargs = true);
+	cbuild_da_clear(&subcmd_args);
 	// Execute 'new' command, as it may be handled before parsing tasks.
 	if (strcmp(cmd, "new") == 0) {
 		if (!create_task(base)) return 1;
@@ -1115,7 +1192,8 @@ int main(int argc, char** argv) {
 	}
 	// Search, load and parse tasks
 	size_t checkpoint = cbuild_temp_checkpoint();
-	cbuild_dir_walk(base, task_walker, .context = (void*)base);
+	struct task_walker_ctx_t walker_ctx = {.base = base, .tasks = &TASKS};
+	cbuild_dir_walk(base, task_walker, .context = &walker_ctx);
 	cbuild_temp_reset(checkpoint);
 	// Actually execute command
 	cbuild_sv_t UID = {0};
@@ -1137,45 +1215,33 @@ int main(int argc, char** argv) {
 			cbuild_temp_reset(checkpoint);                                      \
 		}
 	if (strcmp(cmd, "ls") == 0) {
-		task_foreach(&tasks, t, print_task(t));
+		task_foreach(&TASKS, t, print_task(t));
 	} else if (strcmp(cmd, "cat") == 0) {
 		tshl_t tshl = tshl_init(load_parser, get_query_dir);
-		task_foreach(&tasks, t, {
-			if (!cat_task(base, &tshl, t)) return 1;
-		});
+		task_foreach(&TASKS, t, {
+				if (!cat_task(base, &tshl, t)) return 1;
+			});
 	} else if (strcmp(cmd, "edit") == 0) {
 		if (getenv("EDITOR") == NULL) {
 			cbuild_log_error("Environment variable '$EDITOR' is not available.");
 			return 1;
 		}
-		task_foreach(&tasks, t, {
-			cbuild_cmd_t editor = {0};
-			cbuild_da_append_many(&editor, "sh", "-c");
-			// TODO: Perform shell escaping.
-			cbuild_da_append(&editor, cbuild_temp_sprintf("%s '%s/%s/task.md'",
-					getenv("EDITOR"), base, task_uid(t)));
-			if (!cbuild_cmd_run(&editor)) return false;
-			cbuild_da_clear(&editor);
-		});
+		task_foreach(&TASKS, t, {
+				cbuild_cmd_t editor = {0};
+				cbuild_da_append_many(&editor, "sh", "-c");
+				cbuild_da_append(&editor, cbuild_temp_sprintf("%s \"%s\"", getenv("EDITOR"),
+						shell_escape(cbuild_temp_sprintf("%s/%s/task.md", base, task_uid(t)))));
+				if (!cbuild_cmd_run(&editor)) return false;
+				cbuild_da_clear(&editor);
+			});
 	} else if (strcmp(cmd, "dir") == 0) {
-		task_foreach(&tasks, t, {
-			if (!dir_task(base, t)) return 1;
-		});
+		task_foreach(&TASKS, t, {
+				if (!dir_task(base, t)) return 1;
+			});
 	} else {
 		cbuild_log_error("Invalid subcommand '%s'.", cmd);
-		tasks_help(cbuild_flag_app_name());
+		tasks_help_base(cbuild_flag_app_name());
 	}
 	return 0;
 }
-//----------------------------------------
-// Implementations
-//----------------------------------------
-#ifdef TSHL
-	#define TSHL_PRINT_IMPLEMENTATION
-	#include "ts-highlight-print.h"
-	#define TSHL_IMPLEMENTATION
-	#include "ts-highlight.h"
-#endif // TSHL
-#define CBUILD_IMPLEMENTATION
-#include "cbuild.h"
 /* vim: set foldmethod=marker foldmarker=#pragma\ region,#pragma\ endregion : */

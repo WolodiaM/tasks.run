@@ -1,0 +1,54 @@
+Filter DSL:
+  This DSL is pretty simple - it is non-turing-complete stack-based language.
+  It always operates on 64 bit integers and uses booleans in a same way C does.
+  It uses very simple tokeniser which splits on spaces and trims any extra spaces.
+  It has following keywords:
+    - Basic operations:
+      * '&&': Boolean AND between two top-most elements on stack.
+      * '||': Boolean OR between two top-most elements on stack.
+      * '!': Boolean NOT of top-most element on stack.
+      * '<': Compares two top-most elements on the stack and stores result of
+        'BOTTOM < TOP'.
+      * '<=': Compares two top-most elements on the stack and stores result of
+        'BOTTOM <= TOP'.
+      * '==': Compares two top-most elements on the stack and stores result of
+        'BOTTOM == TOP'.
+      * '>=': Compares two top-most elements on the stack and stores result of
+        'BOTTOM >= TOP'.
+      * '>': Compares two top-most elements on the stack and stores result of
+        'BOTTOM > TOP'.
+    - Stack management:
+      * 'dup-<arg>': This operation can take any numerical argument as '<arg>'
+        and duplicates that element on top of stack. Argument is treated as reverse
+        offset, with '0' meaning top of the stack, '1' meaning element just under
+        it, '2' meaning third element from top and so on.
+      * 'swap-<arg>': This operation can take any numerical argument as '<arg>'
+        and swaps it with top-most element on stack. Argument is treated as reverse
+        offset, with '0' meaning top of the stack, '1' meaning element just under
+        it, '2' meaning third element from top and so on.
+    - Constants:
+      * `true`: Literally C 'true', push 1 on stack.
+      * `false`: Literally C 'false', push 0 on stack.
+      * `open`: Push value of ST_OPEN on stack.
+      * `closed`: Push value of ST_CLOSED on stack.
+      * `hold`: Push value of ST_HOLD on stack.
+    - Values:
+      * 'priority': Push literal numerical value of task priority on stack.
+      * 'status': Push numerical value which encodes task status. Exact value
+        is not explicitly defined and should be used with conjunction of provided
+        constants. It is encoded as enumeration where 'ST_OPEN' corresponds to open
+        task, 'ST_CLOSED' corresponds to closed one and 'ST_HOLD' to on on hold.
+    - Numbers: Additionally any integer number would be pushed literally on stack.
+    - Tags: If token starts from '@' then it would be treated as a tag name, and
+      'true' would be pushed on stack if task has this tag. In any other case
+      'false' would be pushed.
+  This DSL is enough to do even rather complex filtering:
+    - Find all tasks which has tag 'work', are on open and have high priority
+      (priority > 50):
+      '@work priority 50 > status open == && &&'
+    - Find all tasks that are on hold or open, does not have tag 'work' but
+      have tag 'personal' (2 versions of same filter are shown):
+      '@work ! @personal && status dup-0 hold == swap-1 open == || &&'
+      '@work ! @personal && status hold == status open == || &&'
+  As you can see in these two examples, complex expressions could be evaluated
+  and some things can be achieved in multiple different ways.

@@ -1,0 +1,26 @@
+Task format:
+  All tasks are placed in some base folder. Each task is a folder itself. This
+  folder must use very special name: 'YYYYMMDD-hhmmss+xxyy'. Here, 'Y' is a
+  year, 'M' is a month, 'D' is a day, '-' is a literal dash, 'h' is an hour,
+  'm' is a minute, 's' is a second, '+' is a sign of timezone delta (either '+'
+  or '-'), 'x' is an hour offset for timezone and 'y' is a minute offset for
+  timezone. This timestamp is used as some sort of unique identifier for each
+  task. Then task require one file in this directory - 'task.md'. Other files
+  can be attached to a task by just placing files in same directory.
+  File 'task.md' is also have some requirements - it need to have yaml metadata
+  block with several fields:
+    - 'priority': Required field. This is just an integer, which defaults to 50.
+    - 'status': Required field. This is a string which can hold these values:
+      * 'open': Task is open.
+      * 'closed': Task is closed (done).
+      * 'hold': Task is on hold.
+    - 'tags': This is array of strings. It can either use single-line "short"
+      array ('[foo, bar, baz, ...]') or multiline "normal" array (using lines
+      starting from '-'). Tags are just string and could be used in filtering. 
+  Then task file must have H1 header right after yaml block (empty lines can
+  be present between them, but line should be completely empty, without even
+  spaces). This header will be used as task name.
+  This is full "spec" for tasks. You can use any additional metadata fields
+  as you want, you can write anything in markdown files and structure them in
+  any way you want (except for a first header) and you can add any files to
+  task by just placing them in same folder.

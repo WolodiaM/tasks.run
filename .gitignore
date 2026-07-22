@@ -1,3 +1,5 @@
-tasks.run
-tasks.run.old
-tags
+/tasks.run
+/tags
+/build
+/cbuild.run
+/cbuild.run.old

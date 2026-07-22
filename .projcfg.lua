@@ -29,7 +29,7 @@ return {
 		},
 	},
 	{
-		pattern = "cbuild.h",
+		pattern = "include/cbuild.h",
 		CFG = {
 			linter = {
 				args = pc.extend({
@@ -39,14 +39,36 @@ return {
 		},
 	},
 	{
-		pattern = "tasks.c",
+		pattern = "include/ts-highlight.h",
+		CFG = {
+			linter = {
+				args = pc.extend({
+					"-DTSHL_IMPLEMENTATION",
+				}),
+			},
+		},
+	},
+	{
+		pattern = "include/ts-highlight-print.h",
+		CFG = {
+			linter = {
+				args = pc.extend({
+					"-DTSHL_PRINT_IMPLEMENTATION",
+				}),
+			},
+		},
+	},
+	{
+		pattern = "src/.*%.[ch]",
 		CFG = {
 			ctags = {
 				check = true,
 			},
 			linter = {
 				args = pc.extend({
-					"-DTSHL",
+					"-std=gnu23",
+					"-Iinclude/",
+					"--embed-dir=docs/",
 				}),
 			},
 		},
