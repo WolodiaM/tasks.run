@@ -321,7 +321,8 @@ struct parser_ctx_t {
 	// 4  - Generic escape handling state for argument parser.
 	// 5  - Opening '(' or spaces.
 	// 6  - Closing ')' or spaces.
-	// 7  - Check for decorator. May push macro if no decorator is requested.
+	// 7  - Parse ';' or spaces. Check for decorator. May push macro if no
+	//      decorator is requested.
 	// 8  - Parse raw arg.
 	// 9  - Parse start of positional args.
 	// 10 - Parse actual positional argument, optional or not. For 'TOKEN' first
@@ -779,6 +780,12 @@ bool pm_queue_file(pm_ctx_t* ctx, const char* in, const char* out, bool force) {
 	if (parser.macro != 0) {
 		pm_error_loc(text, parser.loc, "Unterminated proc-macro call.");
 	}
+	if (parser.acc.size > 0) {
+		memset(parser.chunk, 0, sizeof(struct pm_chunk_t));
+		parser.chunk->type = PM_CHUNK_TEXT;
+		parser.chunk->text = parser.acc;
+		cbuild_da_append(&ctx->chunks, *parser.chunk);
+	}
 	return true;
 }
 bool pm_run(pm_ctx_t* ctx) {
@@ -836,9 +843,9 @@ bool pm_run(pm_ctx_t* ctx) {
 							changed = true;
 						} else {
 							// We know that first 3 lines are just our header and they do nothing.
-							// But it has datestamp and timestamp which breaks hash.
+							// But it has datestamp and timestamp which breaks comparison.
 							// Line 4 is a '#line' directive and it is important as it store input
-							// file path, so we want to hash it.
+							// file path, so we want to compare it.
 							cbuild_sv_t old = cbuild_sb_to_sv(old_sb);
 							cbuild_sv_chop_by_delim(&old, '\n');
 							cbuild_sv_chop_by_delim(&old, '\n');
@@ -848,10 +855,7 @@ bool pm_run(pm_ctx_t* ctx) {
 							cbuild_sv_chop_by_delim(&new, '\n');
 							cbuild_sv_chop_by_delim(&new, '\n');
 							cbuild_sv_chop_by_delim(&new, '\n');
-							// Same here, but we assume this one is valid.
-							size_t ohash = cbuild_map_hash_djb2(old.data, old.size);
-							size_t nhash = cbuild_map_hash_djb2(new.data, new.size);
-							changed = (ohash != nhash);
+							changed = (cbuild_sv_cmp(old, new) != 0);
 							cbuild_da_clear(&old_sb);
 						}
 					}

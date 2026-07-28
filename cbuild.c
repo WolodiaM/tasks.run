@@ -41,9 +41,11 @@ int main(int argc, char** argv) {
 	cbuild_selfrebuild(argc, argv);
 	if (argc > 1 && strcmp(argv[1], "--force") == 0) force_recomp = true;
 	pm_ctx_t pmctx = {0};
-	if (!pm_load_macro(&pmctx, "src/pm_subcmd.c", BUILD_DIR"/pm_subcmd.so", force_recomp)) return 1;
+	if (!pm_load_macro(&pmctx, "src/pm_subcmd.c",
+			BUILD_DIR"/pm_subcmd.so", .force = force_recomp)) return 1;
 	if (argc > 1 && strcmp(argv[1], "--preprocess") == 0) {
-		if (!pm_process(&pmctx, "src/tasks.c", BUILD_DIR"/tasks.pm.c")) return 0;
+		if (!pm_queue_file(&pmctx, "src/tasks.c", BUILD_DIR"/tasks.pm.c", false)) return 1;
+		if (!pm_run(&pmctx)) return 1;
 		return 0;
 	}
 	cbuild_cmd_t cmd = {0};
@@ -57,7 +59,8 @@ int main(int argc, char** argv) {
 	if (!build_lib(&cmd, &procs,"ts-highlight-print.h", "TSHL_PRINT_IMPLEMENTATION")) return 1;
 	// Preprocess main app with proc-macro
 	cbuild_log_trace("Preprocess main application.");
-	if (!pm_process(&pmctx, "src/tasks.c", BUILD_DIR"/tasks.pm.c")) return 0;
+	if (!pm_queue_file(&pmctx, "src/tasks.c", BUILD_DIR"/tasks.pm.c", false)) return 1;
+	if (!pm_run(&pmctx)) return 1;
 	// Build main app
 	cbuild_log_trace("Building main application.");
 	cbuild_da_append(&cmd, CC);

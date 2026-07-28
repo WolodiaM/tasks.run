@@ -1117,7 +1117,7 @@ struct subcmd_t {
 	bool (*fn)(subcmd_stage_t stage, const void* arg); // 'task_t* task' for LOOP, 'const char* base' for PRE/POST, 'NULL' for ARGS
 };
 // Subcommand implementations
-#pragma PROCM subcmd(.name = "new", .desc = "Create new task. Uses '$EDITOR' to write task file.")
+@pm[subcmd](.name = "new", .desc = "Create new task. Uses '$EDITOR' to write task file.");
 bool subcmd_new(subcmd_stage_t stage, const void* arg) {
 	if (stage == SUBCMD_ARGS) {
 		cbuild_flag_new("priority", .num_arguments = 1, .argument_desc = "number",
@@ -1131,7 +1131,7 @@ bool subcmd_new(subcmd_stage_t stage, const void* arg) {
 	}
 	return true;
 }
-#pragma PROCM subcmd(.name = "ls", .desc = "List all tasks. Can use filtering to list only some subset.")
+@pm[subcmd](.name = "ls", .desc = "List all tasks. Can use filtering to list only some subset.");
 bool subcmd_ls(subcmd_stage_t stage, const void* arg) {
 	if (stage == SUBCMD_ARGS) {
 		args_action();
@@ -1140,7 +1140,7 @@ bool subcmd_ls(subcmd_stage_t stage, const void* arg) {
 	}
 	return true;
 }
-#pragma PROCM subcmd(.name = "cat", .desc = "Print task file (task.md) with highlighting.")
+@pm[subcmd](.name = "cat", .desc = "Print task file (task.md) with highlighting.");
 bool subcmd_cat(subcmd_stage_t stage, const void* arg) {
 	static tshl_t tshl = {0};
 	static const char* base = NULL;
@@ -1154,7 +1154,7 @@ bool subcmd_cat(subcmd_stage_t stage, const void* arg) {
 	}
 	return true;
 }
-#pragma PROCM subcmd(.name = "dir", .desc = "List all files in task directory recursively.")
+@pm[subcmd](.name = "dir", .desc = "List all files in task directory recursively.");
 bool subcmd_dir(subcmd_stage_t stage, const void* arg) {
 	static const char* base = NULL;
 	if (stage == SUBCMD_ARGS) {
@@ -1166,7 +1166,7 @@ bool subcmd_dir(subcmd_stage_t stage, const void* arg) {
 	}
 	return true;
 }
-#pragma PROCM subcmd(.name = "edit", .desc = "Edit task file (task.md) with '$EDITOR'.")
+@pm[subcmd](.name = "edit", .desc = "Edit task file (task.md) with '$EDITOR'.");
 bool subcmd_edit(subcmd_stage_t stage, const void* arg) {
 	static const char* base = NULL;
 	if (stage == SUBCMD_ARGS) {
@@ -1192,7 +1192,7 @@ bool subcmd_edit(subcmd_stage_t stage, const void* arg) {
 	}
 	return true;
 }
-#pragma PROCM subcmd(.name = "tags", .desc = "List all available tags.")
+@pm[subcmd](.name = "tags", .desc = "List all available tags.");
 bool subcmd_tags(subcmd_stage_t stage, const void* arg) {
 	static struct taglist_t tags = {0};
 	if (stage == SUBCMD_ARGS) {
@@ -1218,7 +1218,7 @@ bool subcmd_tags(subcmd_stage_t stage, const void* arg) {
 	return true;
 }
 // Subcommands table
-#pragma PROCM subcmd_table()
+@pm[subcmd_table]();
 struct subcmd_t* subcommand(const char* cmd) {
 	for (size_t i = 0; i < SUBCOMMANDS_SIZE; i++) {
 		if (strcmp(SUBCOMMANDS[i].name, cmd) == 0) return &SUBCOMMANDS[i];

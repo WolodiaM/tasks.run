@@ -19,6 +19,7 @@ typedef struct {
 	}* data;
 	size_t size;
 	size_t capacity;
+	cbuild_sv_t text;
 	pm_loc_t loc;
 } pm_args_t;
 typedef struct {
