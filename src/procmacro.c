@@ -302,7 +302,7 @@ void pm_error_loc(cbuild_sv_t text, pm_loc_t loc, const char* fmt, ...) {
 				else printf("%c", *c);
 			}
 			printf("\n");
-			printf(" %4zu | %*s^\n", loc.column, (int)loc.column, "");
+			printf(" %4zu | %*s^\n", loc.column, (int)(loc.column - 1), "");
 			break;
 		}
 		l++;
@@ -400,6 +400,8 @@ bool pm_parse_arg_body(char ch, cbuild_sv_t text, struct parser_ctx_t* parser, i
 		}
 	} else if (parser->chunk->macro->args.data[parser->args_parser].type == PM_ARG_TOKEN) {
 		if (ch == '\n') {
+			parser->loc.line++;
+			parser->loc.column = 0;
 			parser->macro = next;
 			return true;
 		} else if (isspace(ch)) {
@@ -436,7 +438,7 @@ bool pm_queue_file(pm_ctx_t* ctx, const char* in, const char* out, bool force) {
 	parser.acc.data = text.data;
 	parser.loc.file = cbuild_sv_from_parts(inc, strlen(in));
 	parser.loc.line = 1;
-	parser.loc.column = 1;
+	parser.loc.column = 0;
 	parser.chunk = &chunk;
 	// Run parser character by character
 	while (parser.ctok.idx < text.size) {
@@ -448,7 +450,7 @@ bool pm_queue_file(pm_ctx_t* ctx, const char* in, const char* out, bool force) {
 			char ch = (char)next;
 			if (ch == '\n') {
 				parser.loc.line++;
-				parser.loc.column = 1;
+				parser.loc.column = 0;
 			}
 			if (parser.macro == 0) {
 				// If inside of code, check if we call a proc-macro
@@ -459,6 +461,7 @@ bool pm_queue_file(pm_ctx_t* ctx, const char* in, const char* out, bool force) {
 						// +1 points to 'm' and +2 points to first character of macro call
 						parser.ctok.idx += 2;
 						parser.macro = 1;
+						parser.loc.column += 2;
 						continue;
 					}
 				}
@@ -490,6 +493,7 @@ bool pm_queue_file(pm_ctx_t* ctx, const char* in, const char* out, bool force) {
 				memset(parser.chunk, 0, sizeof(struct pm_chunk_t));
 				parser.chunk->type = PM_CHUNK_MACRO;
 				parser.chunk->args.loc = parser.loc;
+				parser.chunk->args.loc.column -= 3;
 				parser.acc.size = 0;
 				parser.acc.data = &text.data[parser.ctok.idx];
 				// Actually do parsing for this step
@@ -587,7 +591,7 @@ bool pm_queue_file(pm_ctx_t* ctx, const char* in, const char* out, bool force) {
 			} else if (parser.macro == 6) { // Closing ')' or spaces.
 				if (ch == '\n') {
 					parser.loc.line++;
-					parser.loc.column = 1;
+					parser.loc.column = 0;
 				} else if (isspace(ch)) {
 				} else if (ch == ')') {
 					parser.macro = 7;
@@ -597,6 +601,22 @@ bool pm_queue_file(pm_ctx_t* ctx, const char* in, const char* out, bool force) {
 				}
 			} else if (parser.macro == 7) { // Decorator parser
 				if (parser.chunk->macro->decorator == PM_DEC_NONE) {
+					cbuild_span_foreach(&parser.chunk->macro->args, arg) {
+						if (!arg->optional) {
+							bool found = false;
+							cbuild_span_foreach(&parser.chunk->args, farg) {
+								if (cbuild_sv_cmp(arg->name, farg->name) == 0) {
+									found = true;
+									break;
+								}
+							}
+							if (!found) {
+								pm_error_loc(text, parser.chunk->args.loc,
+									"Required argument '"CBuildSVFmt"' not found.", CBuildSVArg(arg->name));
+								return false;
+							}
+						}
+					}
 					cbuild_da_append(&ctx->chunks, *parser.chunk);
 					memset(parser.chunk, 0, sizeof(struct pm_chunk_t));
 					parser.macro = 0;
@@ -615,7 +635,7 @@ bool pm_queue_file(pm_ctx_t* ctx, const char* in, const char* out, bool force) {
 					return false;
 				} else if (ch == '\n') {
 					parser.loc.line++;
-					parser.loc.column = 1;
+					parser.loc.column = 0;
 					continue;
 				} else if (isspace(ch)) {
 					continue;
@@ -626,7 +646,7 @@ bool pm_queue_file(pm_ctx_t* ctx, const char* in, const char* out, bool force) {
 			} else if (parser.macro == 11) { // Parse end of positional argument
 				if (ch == '\n') {
 					parser.loc.line++;
-					parser.loc.column = 1;
+					parser.loc.column = 0;
 					continue;
 				} else if (isspace(ch)) {
 					continue;
@@ -660,7 +680,7 @@ bool pm_queue_file(pm_ctx_t* ctx, const char* in, const char* out, bool force) {
 					continue;
 				} else if (ch == '\n') {
 					parser.loc.line++;
-					parser.loc.column = 1;
+					parser.loc.column = 0;
 					continue;
 				} else if (isspace(ch)) {
 					continue;
@@ -669,7 +689,7 @@ bool pm_queue_file(pm_ctx_t* ctx, const char* in, const char* out, bool force) {
 			} else if (parser.macro == 13) { // Parse '.' in name of named argument and spaces.
 				if (ch == '\n') {
 					parser.loc.line++;
-					parser.loc.column = 1;
+					parser.loc.column = 0;
 					continue;
 				} else if (isspace(ch)) {
 					continue;
@@ -712,7 +732,7 @@ bool pm_queue_file(pm_ctx_t* ctx, const char* in, const char* out, bool force) {
 			} else if (parser.macro == 15) { // Parse spaces before '=' and '=' in named argument.
 				if (ch == '\n') {
 					parser.loc.line++;
-					parser.loc.column = 1;
+					parser.loc.column = 0;
 					continue;
 				} else if (isspace(ch)) {
 					continue;
@@ -725,7 +745,7 @@ bool pm_queue_file(pm_ctx_t* ctx, const char* in, const char* out, bool force) {
 			} else if (parser.macro == 16) { // Parse start of value of a named argument
 				if (ch == '\n') {
 					parser.loc.line++;
-					parser.loc.column = 1;
+					parser.loc.column = 0;
 					continue;
 				} else if (isspace(ch)) {
 					continue;
@@ -736,7 +756,7 @@ bool pm_queue_file(pm_ctx_t* ctx, const char* in, const char* out, bool force) {
 			} else if (parser.macro == 18) { // Parse end of value of a named argument.
 				if (ch == '\n') {
 					parser.loc.line++;
-					parser.loc.column = 1;
+					parser.loc.column = 0;
 					continue;
 				} else if (isspace(ch)) {
 					continue;
