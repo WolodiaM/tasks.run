@@ -49,7 +49,7 @@ typedef struct task_t {
 		ST_HOLD,
 		ST_STATES_COUNT,
 	} state;
-	struct {
+	struct taglist_t {
 		cbuild_sv_t* data; // This owns memory, so leaks it. I do not care as it is static.
 		size_t size;
 		size_t capacity;
@@ -556,7 +556,7 @@ static inline bool has_color(void) {
 	if (cbuild_flag_get_flag("color")) return true;
 	const char* nocolor_env = getenv("NO_COLOR");
 	if (nocolor_env && nocolor_env[0] != '\0') return false;
-	if (!isatty(STDOUT_FILENO)) return false;
+	if (isatty(STDOUT_FILENO) == 0) return false;
 	// NOTE: Probably here we should check for $TERM. But it is a mess and I does
 	// not want to just check for presence of xterm. So, I need to parse termcap,
 	// and it is more complex than I want to write here.
@@ -571,7 +571,7 @@ static inline void nocolor(void) {
 	struct color_t c = THEME.colors[THEME_FG1];
 	color(c);
 }
-static inline const char* task_uid(task_t* t) {
+static inline const char* task_uid(const task_t* t) {
 	return cbuild_temp_sprintf("%04u%02u%02u-%02u%02u%02u%s%02u%02u",
 		t->ts.year, t->ts.month, t->ts.day,
 		t->ts.hour, t->ts.minute, t->ts.second,
@@ -994,8 +994,8 @@ int eval_dsl(task_t* task) {
 //----------------------------------------
 // Task management (mostly callbacks for subcommands and their helpers)
 //----------------------------------------
-#pragma region Task management (void print_task(task_t* task); bool cat_task(const char* base, tshl_t* tshl, task_t* task); bool dir_task(const char* base, task_t* task);)
-void print_task(task_t* t) {
+#pragma region Task management (bool print_task(task_t* task); bool cat_task(const char* base, tshl_t* tshl, task_t* task); bool dir_task(const char* base, task_t* task);)
+void print_task(const task_t* t) {
 	color(THEME.colors[THEME_RED]);
 	printf("%04u%02d%02d", t->ts.year, t->ts.month, t->ts.day);
 	nocolor();
@@ -1035,14 +1035,14 @@ bool cat_task_writecstr(const char* str, void* ctx) {
 	CBUILD_UNUSED(ctx);
 	return printf("%s", str) >= 0;
 }
-static inline void task_header_short(task_t* task) {
+static inline void task_header_short(const task_t* task) {
 	printf("Task ");
 	color(THEME.colors[THEME_FG4]);
 	printf("%s", task_uid(task));
 	nocolor();
 	printf(":\n");
 }
-bool cat_task(const char* base, tshl_t* tshl, task_t* task) {
+bool cat_task(const char* base, tshl_t* tshl, const task_t* task) {
 	const char* path = cbuild_temp_sprintf("%s/%s/task.md", base, task_uid(task));
 	task_header_short(task);
 	cbuild_sb_t file = {0};
@@ -1079,7 +1079,7 @@ bool dir_task_walker(cbuild_dir_walk_func_args_t args) {
 	}	
 	return true;
 }
-bool dir_task(const char* base, task_t* task) {
+bool dir_task(const char* base, const task_t* task) {
 	const char* path = cbuild_temp_sprintf("%s/%s", base, task_uid(task));
 	task_header_short(task);
 	if (!cbuild_dir_walk(path, dir_task_walker)) return false;
@@ -1096,20 +1096,135 @@ const char FILTER_DSL[] = {
 const char TASK_SPEC[] = {
 	#embed "task-format-spec.txt"
 	, '\0'};
-// // List of subcommands
-// struct {
-// 	const char* name;
-// 	const char* desc;
-// 	void (*args)(void);
-// 	bool (*pre)(void); // Can be NULL
-// 	bool (*loop)(task_t* task);
-// 	bool (*post)(void); // Can be NULL
-// } SUBCOMMANDS[] = {
-// 	{
-// 		.name = "ls",
-// 		.desc = "Create new task. Uses '$EDITOR' to write task file.",
-// 	},
-// };
+// Small helpers for subcommands
+void args_action(void) {
+	cbuild_flag_new("filter", .short_option = 'f', .num_arguments = 1,
+		.argument_desc = "DSL", .group = "Subcommand flags", .desc = "Filtering DSL.");
+	cbuild_flag_new("uid", .short_option = 'i', .num_arguments = 1, .argument_desc = "ID",
+		.group = "Subcommand flags",
+		.desc = "Task ID (datestamp+timestamp+timezone). Overrides '--filter' option.");
+}
+// List of subcommands
+typedef enum {
+	SUBCMD_ARGS,
+	SUBCMD_PRE,
+	SUBCMD_LOOP,
+	SUBCMD_POST,
+} subcmd_stage_t ;
+struct subcmd_t {
+	const char* name;
+	const char* desc;
+	bool (*fn)(subcmd_stage_t stage, const void* arg); // 'task_t* task' for LOOP, 'const char* base' for PRE/POST, 'NULL' for ARGS
+};
+// Subcommand implementations
+#pragma PROCM subcmd(.name = "new", .desc = "Create new task. Uses '$EDITOR' to write task file.")
+bool subcmd_new(subcmd_stage_t stage, const void* arg) {
+	if (stage == SUBCMD_ARGS) {
+		cbuild_flag_new("priority", .num_arguments = 1, .argument_desc = "number",
+			.group = "Subcommand flags",
+			.desc = "Priority value. Used by 'new' subcommand with default value is "__CBUILD_XSTRINGIFY(DEFAULT_PRIORITY)" to set priority of new task.");
+		cbuild_flag_new("tags", .num_arguments = -1, .argument_desc = "number",
+			.group = "Subcommand flags",
+			.desc = "Tags for 'new' subcommand. Default value is an empty list.");
+	} else if (stage == SUBCMD_PRE) {
+		return create_task(arg);
+	}
+	return true;
+}
+#pragma PROCM subcmd(.name = "ls", .desc = "List all tasks. Can use filtering to list only some subset.")
+bool subcmd_ls(subcmd_stage_t stage, const void* arg) {
+	if (stage == SUBCMD_ARGS) {
+		args_action();
+	} else if (stage == SUBCMD_LOOP) {
+		print_task(arg);
+	}
+	return true;
+}
+#pragma PROCM subcmd(.name = "cat", .desc = "Print task file (task.md) with highlighting.")
+bool subcmd_cat(subcmd_stage_t stage, const void* arg) {
+	static tshl_t tshl = {0};
+	static const char* base = NULL;
+	if (stage == SUBCMD_ARGS) {
+		args_action();
+	} else if (stage == SUBCMD_PRE) {
+		tshl = tshl_init(load_parser, get_query_dir);
+		base = arg;
+	} else if (stage == SUBCMD_LOOP) {
+		return cat_task(base, &tshl, arg);
+	}
+	return true;
+}
+#pragma PROCM subcmd(.name = "dir", .desc = "List all files in task directory recursively.")
+bool subcmd_dir(subcmd_stage_t stage, const void* arg) {
+	static const char* base = NULL;
+	if (stage == SUBCMD_ARGS) {
+		args_action();
+	} else if (stage == SUBCMD_PRE) {
+		base = arg;
+	} else if (stage == SUBCMD_LOOP) {
+		return dir_task(base, arg);
+	}
+	return true;
+}
+#pragma PROCM subcmd(.name = "edit", .desc = "Edit task file (task.md) with '$EDITOR'.")
+bool subcmd_edit(subcmd_stage_t stage, const void* arg) {
+	static const char* base = NULL;
+	if (stage == SUBCMD_ARGS) {
+		args_action();
+		cbuild_flag_new("editor", .num_arguments = 1, .argument_desc = "cmd",
+			.group = "Subcommand flags",
+			.desc = "Set editor command. Override '$EDITOR' and use same format.");
+	} else if (stage == SUBCMD_PRE) {
+		base = arg;
+		if (cbuild_flag_get_flag("editor") == NULL && getenv("EDITOR") == NULL) {
+			cbuild_log_error("Environment variable '$EDITOR' is not available and no '--editor' flag found.");
+			return false;
+		}
+	} else if (stage == SUBCMD_LOOP) {
+		const char* editor = getenv("EDITOR");
+		if (cbuild_flag_get_flag("editor")) editor = cbuild_flag_get_flag("editor")->data[0];
+		cbuild_cmd_t cmd = {0};
+		cbuild_da_append_many(&cmd, "sh", "-c");
+		cbuild_da_append(&cmd, cbuild_temp_sprintf("%s \"%s\"", editor,
+				shell_escape(cbuild_temp_sprintf("%s/%s/task.md", base, task_uid(arg)))));
+		if (!cbuild_cmd_run(&cmd)) return false;
+		cbuild_da_clear(&cmd);
+	}
+	return true;
+}
+#pragma PROCM subcmd(.name = "tags", .desc = "List all available tags.")
+bool subcmd_tags(subcmd_stage_t stage, const void* arg) {
+	static struct taglist_t tags = {0};
+	if (stage == SUBCMD_ARGS) {
+		args_action();
+	} else if (stage == SUBCMD_LOOP) {
+		cbuild_span_foreach(&((task_t*)arg)->tags, t) {
+			bool found = false;
+			cbuild_span_foreach(&tags, tg) {
+				if (cbuild_sv_cmp(*t, *tg) == 0) {
+					found = true;
+					break;
+				}
+			}
+			if (!found) cbuild_da_append(&tags, *t);
+		}
+	} else if (stage == SUBCMD_POST) {
+		printf("Tags:\n");
+		cbuild_span_foreach(&tags, t) {
+			printf("- @"CBuildSVFmt"\n", CBuildSVArg(*t));
+		}
+		cbuild_da_clear(&tags);
+	}
+	return true;
+}
+// Subcommands table
+#pragma PROCM subcmd_table()
+struct subcmd_t* subcommand(const char* cmd) {
+	for (size_t i = 0; i < SUBCOMMANDS_SIZE; i++) {
+		if (strcmp(SUBCOMMANDS[i].name, cmd) == 0) return &SUBCOMMANDS[i];
+	}
+	return NULL;
+}
 // Task list
 tasks_t TASKS = {0};
 // Help and version printrs
@@ -1117,21 +1232,20 @@ void tasks_help_base(const char *app_name) {
 	printf("Usage: %s [OPTIONS] <subcommand> [SUBCOMMAND-OPTIONS]\n", app_name);
 	cbuild_flag_print_help();
 	printf("Subcommands:\n");
-	printf("  ls      List all tasks. Can use filtering to list only some subset.\n");
-	printf("  new     Create new task. Uses '$EDITOR' to write task file.\n");
-	printf("  cat     Print task file (task.md) with highlighting.\n");
-	printf("  edit    Edit task file (task.md) with '$EDITOR'.\n");
-	printf("  dir     List all files in task directory recursively.\n");
+	int max_cmd_len = 0;
+	for (size_t i = 0; i < SUBCOMMANDS_SIZE; i++) {
+		max_cmd_len = CBUILD_MAX(max_cmd_len, (int)strlen(SUBCOMMANDS[i].name));
+	}
+	for (size_t i = 0; i < SUBCOMMANDS_SIZE; i++) {
+		printf("  %-*s    %s\n", max_cmd_len, SUBCOMMANDS[i].name, SUBCOMMANDS[i].desc);
+	}
 	printf("%s", TASK_SPEC);
-}
-void tasks_help_new(const char *app_name) {
-	printf("Usage: %s [OPTIONS] new [SUBCOMMAND-OPTIONS]\n", app_name);
-	cbuild_flag_print_help();
 	printf("%s", FILTER_DSL);
 }
-const char* HELP_SUBCMD = NULL;
+const struct subcmd_t* HELP_SUBCMD = NULL;
 void tasks_help_action(const char *app_name) {
-	printf("Usage: %s [OPTIONS] %s [SUBCOMMAND-OPTIONS]\n", app_name, HELP_SUBCMD);
+	printf("Usage: %s [OPTIONS] %s [SUBCOMMAND-OPTIONS]\n", app_name, HELP_SUBCMD->name);
+	printf("%s\n", HELP_SUBCMD->desc);
 	cbuild_flag_print_help();
 }
 void tasks_version(const char *app_name) {
@@ -1165,31 +1279,18 @@ int main(int argc, char** argv) {
 	cbuild_arglist_t subcmd_args = {0};
 	cbuild_span_foreach(pargs, arg) cbuild_da_append(&subcmd_args, *arg);
 	// Register flags based on subcommand
-	if (strcmp(cmd, "new") == 0) {
-		cbuild_flag_set_option(CBUILD_FLAG_HELP_HOOK, tasks_help_new);
-		cbuild_flag_new("priority", .num_arguments = 1, .argument_desc = "number",
-			.group = "Subcommand flags",
-			.desc = "Priority value. Used by 'new' subcommand with default value is "__CBUILD_XSTRINGIFY(DEFAULT_PRIORITY)" to set priority of new task.");
-		cbuild_flag_new("tags", .num_arguments = -1, .argument_desc = "number",
-			.group = "Subcommand flags",
-			.desc = "Tags for 'new' subcommand. Default value is an empty list.");
-	} else {
-		HELP_SUBCMD = cmd;
-		cbuild_flag_set_option(CBUILD_FLAG_HELP_HOOK, tasks_help_action);
-		cbuild_flag_new("filter", .short_option = 'f', .num_arguments = 1,
-			.argument_desc = "DSL", .group = "Subcommand flags", .desc = "Filtering DSL.");
-		cbuild_flag_new("uid", .short_option = 'i', .num_arguments = 1, .argument_desc = "ID",
-			.group = "Subcommand flags",
-			.desc = "Task ID (datestamp+timestamp+timezone). Overrides '--filter' option.");
+	struct subcmd_t* subcmd = subcommand(cmd);
+	if (subcmd == NULL) {
+		cbuild_log_error("Invalid subcommand '%s'.", cmd);
+		tasks_help_base(cbuild_flag_app_name());
+		return 1;
 	}
+	HELP_SUBCMD = subcmd;
+	cbuild_flag_set_option(CBUILD_FLAG_HELP_HOOK, tasks_help_action);
+	subcmd->fn(SUBCMD_ARGS, NULL);
 	cbuild_flag_parse((int)subcmd_args.size, subcmd_args.data,
 		.keep_argv0 = true, .reset_pargs = true);
 	cbuild_da_clear(&subcmd_args);
-	// Execute 'new' command, as it may be handled before parsing tasks.
-	if (strcmp(cmd, "new") == 0) {
-		if (!create_task(base)) return 1;
-		return 0;
-	}
 	// Search, load and parse tasks
 	size_t checkpoint = cbuild_temp_checkpoint();
 	struct task_walker_ctx_t walker_ctx = {.base = base, .tasks = &TASKS};
@@ -1201,47 +1302,20 @@ int main(int argc, char** argv) {
 		const char* arg = cbuild_flag_get_flag("uid")->data[0];
 		UID = cbuild_sv_from_cstr(arg);
 	}
-	#define task_foreach(tasks, task, body)                                 \
-		cbuild_span_foreach(tasks, t) {                                       \
-			if (UID.data) {                                                     \
-				const char* tuid = task_uid(t);                                   \
-				if (cbuild_sv_cmp(cbuild_sv_from_cstr(tuid), UID) != 0) continue; \
-			} else {                                                            \
-				int res = eval_dsl(t);                                            \
-				if (res == 1) continue;                                           \
-				if (res == -1) return 1;                                          \
-			}                                                                   \
-			body;                                                               \
-			cbuild_temp_reset(checkpoint);                                      \
+	if (!subcmd->fn(SUBCMD_PRE, base)) return 1;
+	cbuild_span_foreach(&TASKS, t) {
+		if (UID.data) {
+			const char* tuid = task_uid(t);
+			if (cbuild_sv_cmp(cbuild_sv_from_cstr(tuid), UID) != 0) continue;
+		} else {
+			int res = eval_dsl(t);
+			if (res == 1) continue;
+			if (res == -1) return 1;
 		}
-	if (strcmp(cmd, "ls") == 0) {
-		task_foreach(&TASKS, t, print_task(t));
-	} else if (strcmp(cmd, "cat") == 0) {
-		tshl_t tshl = tshl_init(load_parser, get_query_dir);
-		task_foreach(&TASKS, t, {
-				if (!cat_task(base, &tshl, t)) return 1;
-			});
-	} else if (strcmp(cmd, "edit") == 0) {
-		if (getenv("EDITOR") == NULL) {
-			cbuild_log_error("Environment variable '$EDITOR' is not available.");
-			return 1;
-		}
-		task_foreach(&TASKS, t, {
-				cbuild_cmd_t editor = {0};
-				cbuild_da_append_many(&editor, "sh", "-c");
-				cbuild_da_append(&editor, cbuild_temp_sprintf("%s \"%s\"", getenv("EDITOR"),
-						shell_escape(cbuild_temp_sprintf("%s/%s/task.md", base, task_uid(t)))));
-				if (!cbuild_cmd_run(&editor)) return false;
-				cbuild_da_clear(&editor);
-			});
-	} else if (strcmp(cmd, "dir") == 0) {
-		task_foreach(&TASKS, t, {
-				if (!dir_task(base, t)) return 1;
-			});
-	} else {
-		cbuild_log_error("Invalid subcommand '%s'.", cmd);
-		tasks_help_base(cbuild_flag_app_name());
+		if (!subcmd->fn(SUBCMD_LOOP, t)) return 1;
+		cbuild_temp_reset(checkpoint);
 	}
+	if (!subcmd->fn(SUBCMD_POST, base)) return 1;
 	return 0;
 }
 /* vim: set foldmethod=marker foldmarker=#pragma\ region,#pragma\ endregion : */

@@ -3,6 +3,7 @@ return {
 	{
 		CFG = {
 			ctags = {
+				exclude = { "build/*", "docs/*", "tasks/*", "*.md", "*.json" },
 				kinds = { c = "+px" },
 				map = { c = { "+.h" } },
 			},
@@ -24,6 +25,8 @@ return {
 					"-Wno-override-init",
 					"-Wshadow",
 					"-Wno-pragma-once-outside-header",
+					"-Wno-unknown-pragmas",
+					"-ftabstop=1",
 				},
 			},
 		},
@@ -69,6 +72,9 @@ return {
 					"-std=gnu23",
 					"-Iinclude/",
 					"--embed-dir=docs/",
+					-- Required for custom preprocessor
+					"-DLAMBDA(...)=NULL",
+					"-DLAMBDA_PLACEMENT(...)=",
 				}),
 			},
 		},
