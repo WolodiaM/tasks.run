@@ -10,14 +10,6 @@ bool cbuild_sv_chop_prefix(cbuild_sv_t* sv, cbuild_sv_t prefix) {
 	return false;
 } 
 cbuild_sv_t cbuild_sv_chop_by_delim_any(cbuild_sv_t* sv, const char* chars) {
-	// TODO: This may greatly benefit from SIMD if I ever got around to learn it ;)
-	// And I would need 6 implementations then - for SSE4 (or maybe older?), for
-	// AVX2, for ARM NEON, for something Apple uses on its M series (it has its
-	// own vector extension if I am not mistaken), for RISC-V vector extension (it
-	// has some) and using normal loop, selected at compile time based on CPU (to
-	// add only supported by current arch) and then at runtime to select what is
-	// supported. GCC technically has something to help with such code selection
-	// at runtime.
 	size_t i;
 	for (i = 0; i < sv->size; i++) {
 		if (strchr(chars, sv->data[i]) != NULL) break;
@@ -270,7 +262,7 @@ int pm_ctok_next(cbuild_sv_t* text, struct pm_ctok_t *ctx) {
 				}
 			} else {
 				ctx->raw_delim_idx = 0;
-				ctx->extra= (ch == ')' ? 3 : 0);
+				ctx->extra = (ch == ')' ? 3 : 0);
 			}
 		} else if (ctx->extra == 4) { // Parse closing '"')
 			if (ch == '"') {
@@ -338,6 +330,7 @@ struct parser_ctx_t {
 	// 17 - Parse value of named a argument. For 'TOKEN' first character would be
 	//      pre-parsed in acc.
 	// 18 - Parse end of value of a named argument.
+	// 19 - Parse start decorator by balancing parenthesis.
 	int macro;
 	int args_parser;
 	struct pm_chunk_t* chunk;
@@ -420,6 +413,31 @@ bool pm_parse_arg_body(char ch, cbuild_sv_t text, struct parser_ctx_t* parser, i
 	parser->acc.size++;
 	return true;
 }
+bool pm_parse_push_macro(pm_ctx_t* ctx, cbuild_sv_t text, struct parser_ctx_t* parser) {
+	cbuild_span_foreach(&parser->chunk->macro->args, arg) {
+		if (!arg->optional) {
+			bool found = false;
+			cbuild_span_foreach(&parser->chunk->args, farg) {
+				if (cbuild_sv_cmp(arg->name, farg->name) == 0) {
+					found = true;
+					break;
+				}
+			}
+			if (!found) {
+				pm_error_loc(text, parser->chunk->args.loc,
+					"Required argument '"CBuildSVFmt"' not found.", CBuildSVArg(arg->name));
+				return false;
+			}
+		}
+	}
+	cbuild_da_append(&ctx->chunks, *parser->chunk);
+	memset(parser->chunk, 0, sizeof(struct pm_chunk_t));
+	parser->macro = 0;
+	parser->args_parser = 0;
+	parser->arg.val = cbuild_sv_from_parts(NULL, 0);
+	parser->arg.name = cbuild_sv_from_parts(NULL, 0);
+	return true;
+}
 bool pm_queue_file(pm_ctx_t* ctx, const char* in, const char* out, bool force) {
 	// Push first chunk - file
 	struct pm_chunk_t chunk = {0};
@@ -443,7 +461,7 @@ bool pm_queue_file(pm_ctx_t* ctx, const char* in, const char* out, bool force) {
 	parser.chunk = &chunk;
 	// Run parser character by character
 	while (parser.ctok.idx < text.size) {
-		if (parser.macro == 0 || parser.macro == 8) {
+		if (parser.macro == 0 || parser.macro == 8 || parser.macro == 19) {
 			// Use ctok to detect parts that are code
 			int next = pm_ctok_next(&text, &parser.ctok);
 			if (next == -1) return false;
@@ -481,6 +499,25 @@ bool pm_queue_file(pm_ctx_t* ctx, const char* in, const char* out, bool force) {
 					continue;
 				}
 				parser.acc.size++;
+			} else if (parser.macro == 19) {
+				if (parser.ctok.mode == PM_CTOK_CODE) {
+					if (!isspace(ch)) {
+						if (parser.chunk->body.loc.line == 0) {
+							parser.chunk->body.loc = parser.loc;
+							parser.acc.data = &text.data[parser.ctok.idx - 1];
+						}
+						if (ch == '{') parser.args_parser++;
+						else if (ch == '}') parser.args_parser--;
+					}
+				}
+				parser.acc.size++;
+				if (parser.args_parser == 0 && ch == '}') {
+					parser.chunk->body.text = parser.acc;
+					if (!pm_parse_push_macro(ctx, text, &parser)) return false;
+					parser.acc.size = 0;
+					parser.acc.data = &text.data[parser.ctok.idx];
+					continue;
+				}
 			}
 		} else {
 			char ch = text.data[parser.ctok.idx++];
@@ -586,7 +623,7 @@ bool pm_queue_file(pm_ctx_t* ctx, const char* in, const char* out, bool force) {
 					parser.chunk->macro->args.data[0].optional) { // Optional positional argument.
 					parser.macro = 12;
 				} else if (!parser.chunk->macro->args.data[0].positional) { // Named argument
-					CBUILD_TODO("Unimplemented");
+					parser.macro = 13;
 				}
 				parser.acc.size = 0; // We reuse it in any case
 			} else if (parser.macro == 6) { // Closing ')' or spaces.
@@ -601,35 +638,24 @@ bool pm_queue_file(pm_ctx_t* ctx, const char* in, const char* out, bool force) {
 					return false;
 				}
 			} else if (parser.macro == 7) { // Decorator parser
-				if (parser.chunk->macro->decorator == PM_DEC_NONE) {
-					cbuild_span_foreach(&parser.chunk->macro->args, arg) {
-						if (!arg->optional) {
-							bool found = false;
-							cbuild_span_foreach(&parser.chunk->args, farg) {
-								if (cbuild_sv_cmp(arg->name, farg->name) == 0) {
-									found = true;
-									break;
-								}
-							}
-							if (!found) {
-								pm_error_loc(text, parser.chunk->args.loc,
-									"Required argument '"CBuildSVFmt"' not found.", CBuildSVArg(arg->name));
-								return false;
-							}
-						}
+				if (ch == '\n') {
+					parser.loc.line++;
+					parser.loc.column = 0;
+					if (parser.chunk->macro->decorator == PM_DEC_NONE) {
+						if (!pm_parse_push_macro(ctx, text, &parser)) return false;
+						parser.acc.size = 0;
+						parser.acc.data = &text.data[parser.ctok.idx];
+					} else {
+						parser.args_parser = 0;
+						parser.macro = 19;
 					}
-					cbuild_da_append(&ctx->chunks, *parser.chunk);
-					memset(parser.chunk, 0, sizeof(struct pm_chunk_t));
-					parser.macro = 0;
-					parser.args_parser = 0;
-					parser.arg.val = cbuild_sv_from_parts(NULL, 0);
-					parser.arg.name = cbuild_sv_from_parts(NULL, 0);
-					parser.acc.size = 1;
-					parser.acc.data = &text.data[parser.ctok.idx - 1];
-				} else {
-					CBUILD_TODO("Unimplemented");
+					continue;
+				} else if (isspace(ch) || ch == ';') {
+					// Either spaces or ';' is allowed after a decorator macro
+					continue;
 				}
-				// } else if (macro == 8) { // NOTE: Handled elsewhere
+				pm_error_loc(text, parser.loc, "Unexpected character found: %c.", ch);
+				return false;
 			} else if (parser.macro == 9) { // Parse start of positional args.
 				if (ch == '.') {
 					pm_error_loc(text, parser.loc, "Positional argument starts from '.'.");
@@ -718,7 +744,7 @@ bool pm_queue_file(pm_ctx_t* ctx, const char* in, const char* out, bool force) {
 					if (parser.args_parser == -1) {
 						pm_error_loc(text, parser.loc, 
 							"Unknown named argumennt '"CBuildSVFmt"'", CBuildSVArg(parser.acc));
-							return false;
+						return false;
 					} else if (parser.chunk->macro->args.data[parser.args_parser].positional) {
 						parser.loc.column -= parser.acc.size;
 						pm_error_loc(text, parser.loc, 
@@ -788,6 +814,43 @@ bool pm_queue_file(pm_ctx_t* ctx, const char* in, const char* out, bool force) {
 	}
 	return true;
 }
+bool pm_write_file(struct pm_chunk_t* file, cbuild_sb_t* tmp) {
+	if (file->force) {
+		if (!cbuild_file_write(cbuild_sv_to_cstr_temp(file->out), tmp)) return false;
+	} else {
+		const char* out = cbuild_sv_to_cstr_temp(file->out);
+		bool changed = false;
+		cbuild_sb_t old_sb = {0};
+		if (!cbuild_file_check(out)) {
+			changed = true;
+		} else {
+			if (!cbuild_file_read(out, &old_sb)) {
+				// Some error happened, so we just overwrite file and pray it works ;)
+				changed = true;
+			} else {
+				// We know that first 3 lines are just our header and they do nothing.
+				// But it has datestamp and timestamp which breaks comparison.
+				// Line 4 is a '#line' directive and it is important as it store input
+				// file path, so we want to compare it.
+				cbuild_sv_t old = cbuild_sb_to_sv(old_sb);
+				cbuild_sv_chop_by_delim(&old, '\n');
+				cbuild_sv_chop_by_delim(&old, '\n');
+				cbuild_sv_chop_by_delim(&old, '\n');
+				// If file is malformed - hash will tell ;)
+				cbuild_sv_t new = cbuild_sb_to_sv(*tmp);
+				cbuild_sv_chop_by_delim(&new, '\n');
+				cbuild_sv_chop_by_delim(&new, '\n');
+				cbuild_sv_chop_by_delim(&new, '\n');
+				changed = (cbuild_sv_cmp(old, new) != 0);
+				cbuild_da_clear(&old_sb);
+			}
+		}
+		if (changed) {
+			if (!cbuild_file_write(cbuild_sv_to_cstr_temp(file->out), tmp)) return false;
+		}
+	}
+	return true;
+}
 bool pm_run(pm_ctx_t* ctx) {
 	// Loop over all priorities
 	cbuild_sb_t tmp = {0};
@@ -798,6 +861,10 @@ bool pm_run(pm_ctx_t* ctx) {
 				if (c->macro->priority == priority) {
 					if (c->macro->decorator == PM_DEC_NONE) {
 						((pm_dn_func)(c->macro->func))(c->args, &tmp);
+						pm_loc_t next = c->args.loc;
+						next.line++;
+						next.column = 1;
+						pm_adjust_loc(&tmp, next);
 					} else if (c->macro->decorator == PM_DEC_STRUCT) {
 						((pm_ds_func)(c->macro->func))(c->args, c->body, &tmp);
 					} else if (c->macro->decorator == PM_DEC_FUNC) {
@@ -817,7 +884,6 @@ bool pm_run(pm_ctx_t* ctx) {
 	// Reconstruct files
 	tmp.size = 0;
 	struct pm_chunk_t* file = NULL;
-	size_t checkpoint = cbuild_temp_checkpoint();
 	cbuild_span_foreach(&ctx->chunks, c) {
 		if (c->type == PM_CHUNK_TEXT) {
 			cbuild_sb_append_sv(&tmp, c->text);
@@ -825,53 +891,17 @@ bool pm_run(pm_ctx_t* ctx) {
 			cbuild_sb_append_sv(&tmp, c->text);
 		} else if (c->type == PM_CHUNK_FILE) {
 			if (file) {
-				if (file->force) {
-					if (!cbuild_file_write(cbuild_sv_to_cstr_temp(file->out), &tmp)) {
-						cbuild_temp_reset(checkpoint);
-						cbuild_da_clear(&tmp);
-						return false;
-					}
-				} else {
-					const char* out = cbuild_sv_to_cstr_temp(file->out);
-					bool changed = false;
-					cbuild_sb_t old_sb = {0};
-					if (!cbuild_file_check(out)) {
-						changed = true;
-					} else {
-						if (!cbuild_file_read(out, &old_sb)) {
-							// Some error happened, so we just overwrite file and pray it works ;)
-							changed = true;
-						} else {
-							// We know that first 3 lines are just our header and they do nothing.
-							// But it has datestamp and timestamp which breaks comparison.
-							// Line 4 is a '#line' directive and it is important as it store input
-							// file path, so we want to compare it.
-							cbuild_sv_t old = cbuild_sb_to_sv(old_sb);
-							cbuild_sv_chop_by_delim(&old, '\n');
-							cbuild_sv_chop_by_delim(&old, '\n');
-							cbuild_sv_chop_by_delim(&old, '\n');
-							// If file is malformed - hash will tell ;)
-							cbuild_sv_t new = cbuild_sb_to_sv(tmp);
-							cbuild_sv_chop_by_delim(&new, '\n');
-							cbuild_sv_chop_by_delim(&new, '\n');
-							cbuild_sv_chop_by_delim(&new, '\n');
-							changed = (cbuild_sv_cmp(old, new) != 0);
-							cbuild_da_clear(&old_sb);
-						}
-					}
-					if (changed) {
-						if (!cbuild_file_write(cbuild_sv_to_cstr_temp(file->out), &tmp)) {
-							cbuild_temp_reset(checkpoint);
-							cbuild_da_clear(&tmp);
-							return false;
-						}
-					}
-				}
+				// Try to write file
+				bool res = pm_write_file(file, &tmp);
+				// Reset state
+				cbuild_da_clear(&tmp);
+				if (!res) return false;
 			}
+			// Prepare for the next file 
 			tmp.size = 0;
 			file = c;
 			cbuild_sb_append_cstr(&tmp, "// Generated file. DO NOT EDIT DIRECTLY!\n");
-			cbuild_sb_appendf(&tmp, "// Generatde from "CBuildSVFmt".\n", CBuildSVArg(c->in));
+			cbuild_sb_appendf(&tmp, "// Generated from "CBuildSVFmt".\n", CBuildSVArg(c->in));
 			char datestamp[16] = {0};
 			char timestamp[16] = {0};
 			time_t t = time(NULL);
@@ -884,9 +914,9 @@ bool pm_run(pm_ctx_t* ctx) {
 			CBUILD_UNREACHABLE("No PM_CHUNK_MACRO chunks should be present after evaluation.");
 		}
 	}
-	cbuild_temp_reset(checkpoint);
+	bool res = pm_write_file(file, &tmp);
 	cbuild_da_clear(&tmp);
-	return true;
+	return res;
 }
 void pm_clear(pm_ctx_t* ctx) {
 	cbuild_arena_reset(&ctx->buffer, 0);

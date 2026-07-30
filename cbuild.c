@@ -41,6 +41,7 @@ int main(int argc, char** argv) {
 	cbuild_selfrebuild(argc, argv);
 	if (argc > 1 && strcmp(argv[1], "--force") == 0) force_recomp = true;
 	pm_ctx_t pmctx = {0};
+	cbuild_arena_base_malloc(&pmctx.buffer, CBUILD_TEMP_ARENA_SIZE);
 	if (!pm_load_macro(&pmctx, "src/pm_subcmd.c",
 			BUILD_DIR"/pm_subcmd.so", .force = force_recomp)) return 1;
 	if (argc > 1 && strcmp(argv[1], "--preprocess") == 0) {

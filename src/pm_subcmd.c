@@ -59,8 +59,8 @@ bool expand_subcmd(pm_args_t args, pm_body_t body, cbuild_sb_t* out) {
 	return true;
 }
 procmacro_t MACRO[] = {
-	PROCMACRO("subcmd_table", expand_subcmd_table, 1),
-	PROCMACRO("subcmd", expand_subcmd, 0,
+	PROCMACRO("subcmd_table", expand_subcmd_table, 1, PM_DEC_NONE),
+	PROCMACRO("subcmd", expand_subcmd, 0, PM_DEC_FUNC,
 		PM_ARG("name"), PM_ARG("desc")),
 	PM_END(),
 	// {

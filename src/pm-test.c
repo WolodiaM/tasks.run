@@ -8,16 +8,22 @@ const char* pm_ch_type_as_str(int t) {
 	else if (t == PM_CHUNK_FILE) return "FILE";
 	else return "INVALID";
 }
+// procmacro_t MACRO[] = {
+// 	PROCMACRO("foo", (void*)1, 0),
+// 	PROCMACRO("bar", (void*)2, 0,
+// 		PM_ARG("foo", .positional = true, .type = PM_ARG_TOKEN),
+// 		PM_ARG("bar", .positional = true, .optional = true, .type = PM_ARG_QUOTE),
+// 		PM_ARG("baz", .positional = true, .optional = true),
+// 		PM_ARG("nfoo"),
+// 		PM_ARG("nbar", .optional = true),
+// 		PM_ARG("nbaz", .optional = true)),
+// 	PROCMACRO("baz", (void*)3, 0, PM_ARG("dsl", .positional = true, .type = PM_ARGS_RAW)),
+// 	PM_END(),
+// };
 procmacro_t MACRO[] = {
-	PROCMACRO("foo", (void*)1, 0),
-	PROCMACRO("bar", (void*)2, 0,
-		PM_ARG("foo", .positional = true, .type = PM_ARG_TOKEN),
-		PM_ARG("bar", .positional = true, .optional = true, .type = PM_ARG_QUOTE),
-		PM_ARG("baz", .positional = true, .optional = true),
-		PM_ARG("nfoo"),
-		PM_ARG("nbar", .optional = true),
-		PM_ARG("nbaz", .optional = true)),
-	PROCMACRO("baz", (void*)3, 0, PM_ARG("dsl", .positional = true, .type = PM_ARGS_RAW)),
+	PROCMACRO("subcmd_table", (void*)1, 1, PM_DEC_NONE),
+	PROCMACRO("subcmd", (void*)2, 0, PM_DEC_FUNC,
+		PM_ARG("name"), PM_ARG("desc")),
 	PM_END(),
 };
 int main(int argc, char** argv) {

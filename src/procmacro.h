@@ -63,11 +63,12 @@ typedef struct {
 		size_t size;
 	} args;
 } procmacro_t;
-#define PROCMACRO(name_, func_, priority_, ...)                      \
+#define PROCMACRO(name_, func_, priority_, dec_, ...)                \
 	(procmacro_t){                                                     \
 		.name = cbuild_sv_from_lit(name_),                               \
 		.func = (func_),                                                 \
 		.priority = priority_,                                           \
+		.decorator = dec_,                                               \
 		.args = {                                                        \
 			.data = (void*)(struct pm_argdef_t[]){__VA_ARGS__},            \
 			.size = cbuild_arr_len(((struct pm_argdef_t[]){__VA_ARGS__})), \
