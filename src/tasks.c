@@ -1,14 +1,8 @@
 //! tasks.c - simple task manager
-//! First build with tree-sitter based highlight for task files need command
-//! 'cc tasks.c -o tasks.run -ltree-sitter -lpcre2-8 -DTSHL'.
-//! First build without highlighting need command 'cc tasks.c -o tasks.run'.
-//! After first build it is recommended to update mtime of 'tasks.c' and
-//! run it once to do proper rebuild. You can update mtime using command
-//! 'touch tasks.c' and to do proper rebuild you can just use './tasks.run'.
+//! License: GPL-3.0-or-later
 //----------------------------------------
 // Includes and some non-tweakable configuration
 //----------------------------------------
-// TODO: This uses too many headers. Maybe amalgamate headers further? It should be possible, maybe with a little script? Probably something like 10 lines of C to pack all headers together. I would need to modify headers to work (remove includes from ts-highlight.h and ts-highlight-print.h), but few manual changes for vendored headers are fine.
 #define SRC_VERSION "v1.0" /* Version of app */
 #define TSTAMP_LEN 4/*year*/+2/*month*/+2/*day*/+1/*-*/+2/*hour*/+2/*minute*/+2/*second*/+1/*tz sign*/+2/*tz hour*/+2/*tz minute*/
 #include "cbuild.h"
@@ -127,8 +121,24 @@ struct theme_t {
 // only modify first line to point to your installation directory for parsers.
 // Currently it points to default directory used by NeoVim (as parsers are
 // compatible).
+const char* get_tscfg_dir() {
+	const char* local_share = getenv("XDG_DATA_HOME");		
+	if (local_share == NULL) {
+		local_share = cbuild_temp_sprintf("%s/.local/share", getenv("HOME"));
+	}
+	const char* tscfg_dir = cbuild_temp_sprintf("%s//nvim/site", local_share);
+	if (!cbuild_dir_check(tscfg_dir)) {
+		const char* config = getenv("XDG_CONFIG_HOME");		
+		if (config == NULL) {
+			config = cbuild_temp_sprintf("%s/.config", getenv("HOME"));
+		}
+		tscfg_dir = cbuild_temp_sprintf("%s/tasks.run", config);
+	}
+	return tscfg_dir;
+}
 TSLanguage* load_parser(cbuild_sv_t language) {
-	const char* lib = cbuild_temp_sprintf("%s/.local/share/nvim/site/parser/"CBuildSVFmt".so", getenv("HOME"), CBuildSVArg(language));
+	const char* lib = cbuild_temp_sprintf("%s/parser/"CBuildSVFmt".so",
+		get_tscfg_dir(), CBuildSVArg(language));
 	void* handle = dlopen(lib, RTLD_LAZY);
 	if (handle == NULL) return NULL;
 	TSLanguage* (*fn)(void) = dlsym(handle, cbuild_temp_sprintf("tree_sitter_"CBuildSVFmt, CBuildSVArg(language)));
@@ -139,7 +149,7 @@ TSLanguage* load_parser(cbuild_sv_t language) {
 // placed for that specific language). Currently it points to default directory
 // used by NeoVim (as parsers are compatible).
 const char* get_query_dir(cbuild_sv_t language) {
-	return cbuild_temp_sprintf("%s/.local/share/nvim/site/queries/"CBuildSVFmt, getenv("HOME"), CBuildSVArg(language));
+	return cbuild_temp_sprintf("%s/queries/"CBuildSVFmt, get_tscfg_dir(),CBuildSVArg(language));
 }
 #pragma region Theme (struct theme THEME;)
 // TODO: Add some simpler way to define colors, maybe via macro?
