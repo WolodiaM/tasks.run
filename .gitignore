@@ -1,5 +1,8 @@
-/tasks.run
-/tags
+# Build artifacts
 /build
+/tasks.run
+# Build system executables
 /cbuild.run
 /cbuild.run.old
+# Ctags output
+/tags
