@@ -2,6 +2,17 @@
 //! License: GPL-3.0-or-later
 #include "procmacro.h"
 // TODO: Add to CBuild
+static inline bool has_color(void) {
+	if (cbuild_flag_get_flag("no-color")) return false;
+	if (cbuild_flag_get_flag("color")) return true;
+	const char* nocolor_env = getenv("NO_COLOR");
+	if (nocolor_env && nocolor_env[0] != '\0') return false;
+	if (isatty(STDOUT_FILENO) == 0) return false;
+	// NOTE: Probably here we should check for $TERM. But it is a mess and I does
+	// not want to just check for presence of xterm. So, I need to parse termcap,
+	// and it is more complex than I want to write here.
+	return true;
+}
 bool cbuild_sv_chop_prefix(cbuild_sv_t* sv, cbuild_sv_t prefix) {
 	if (cbuild_sv_prefix(*sv, prefix)) {
 		cbuild_sv_chop(sv, prefix.size);
@@ -279,9 +290,15 @@ int pm_ctok_next(cbuild_sv_t* text, struct pm_ctok_t *ctx) {
 void pm_error_loc(cbuild_sv_t text, pm_loc_t loc, const char* fmt, ...) {
 	va_list args;
 	va_start(args, fmt);
-	const char* nfmt = cbuild_temp_sprintf(CBuildSVFmt":%zu:%zu: "
-		CBUILD_TERM_FG(CBUILD_TERM_RED)"error:"CBUILD_TERM_RESET" Proc-macro: %s\n",
-		CBuildSVArg(loc.file), loc.line, loc.column, fmt);
+	const char* nfmt = NULL;
+	if (has_color()) {
+		nfmt = cbuild_temp_sprintf(CBuildSVFmt":%zu:%zu: "
+			CBUILD_TERM_FG(CBUILD_TERM_RED)"error:"CBUILD_TERM_RESET" Proc-macro: %s\n",
+			CBuildSVArg(loc.file), loc.line, loc.column, fmt);
+	} else {
+		nfmt = cbuild_temp_sprintf(CBuildSVFmt":%zu:%zu: error: Proc-macro: %s\n",
+			CBuildSVArg(loc.file), loc.line, loc.column, fmt);
+	}
 	vprintf(nfmt, args);
 	va_end(args);
 	size_t l = 1;

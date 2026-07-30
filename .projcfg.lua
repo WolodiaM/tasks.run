@@ -26,7 +26,6 @@ return {
 					"-Wshadow",
 					"-Wno-pragma-once-outside-header",
 					"-Wno-unknown-pragmas",
-					"-ftabstop=1",
 				},
 			},
 		},
@@ -76,6 +75,17 @@ return {
 					"-DLAMBDA(...)=NULL",
 					"-DLAMBDA_PLACEMENT(...)=",
 				}),
+			},
+		},
+	},
+	{
+		pattern = "src/tasks.c",
+		CFG = {
+			linter = {
+				pp = {
+					cmd = { "./cbuild.run", "--preprocess", },
+					out = "build/tasks.pm.c",
+				},
 			},
 		},
 	},

@@ -3815,6 +3815,18 @@ CBUILDDEF void __cbuild_allocator_arena_free(cbuild_allocator_t* self, void* ptr
 	CBUILD_UNUSED(self);
 	CBUILD_UNUSED(ptr);
 }
+CBUILDDEF void* __cbuild_allocator_temp_malloc(cbuild_allocator_t* self, size_t size) {
+	CBUILD_UNUSED(self);
+	return cbuild_temp_malloc(size);
+}
+CBUILDDEF void* __cbuild_allocator_temp_realloc(cbuild_allocator_t* self, void* ptr, size_t size) {
+	CBUILD_UNUSED(self);
+	return cbuild_temp_realloc(ptr, size);
+}
+CBUILDDEF void __cbuild_allocator_temp_free(cbuild_allocator_t* self, void* ptr) {
+	CBUILD_UNUSED(self);
+	CBUILD_UNUSED(ptr);
+}
 CBUILDDEF void* __cbuild_allocator_libc_malloc(cbuild_allocator_t* self, size_t size) {
 	CBUILD_UNUSED(self);
 	return malloc(size);
@@ -3843,7 +3855,11 @@ CBUILDDEF cbuild_allocator_t cbuild_allocator_from_libc(void) {
 	};
 }
 CBUILDDEF cbuild_allocator_t cbuild_allocator_from_temp(void) {
-	return cbuild_allocator_from_arena(cbuild_temp_arena());
+	return (cbuild_allocator_t){
+		.malloc = __cbuild_allocator_temp_malloc,
+		.realloc = __cbuild_allocator_temp_realloc,
+		.free = __cbuild_allocator_temp_free,
+	};
 }
 
 /* Temp.h */
