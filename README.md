@@ -1,6 +1,6 @@
 # Small tasks manager
 
-Task manager that use directory with files ass a source of trust.
+Task manager that use directory with files as a source of trust. It allows to view (or edit) tasks even outside of this tool. In general, it is usefull because it can properly index all tasks, but for a quick edit if you know which task you need to modify it is not even required.
 
 ## Features
 
