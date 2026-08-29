@@ -24,6 +24,7 @@ bool build_lib(cbuild_cmd_t* cmd, cbuild_proclist_t* procs,  const char* file, c
 	cbuild_da_append(cmd, CBUILD_CARGS_STD("gnu99"));
 	cbuild_da_append(cmd, CBUILD_CARGS_DEFINE_TEMP(define));
 	cbuild_da_append(cmd, "-xc");
+	cbuild_da_append(cmd, "-march=x86-64-v2");
 	cbuild_da_append(cmd, "-c");
 	cbuild_da_append(cmd, src);
 	cbuild_da_append_many(cmd, "-o", dst);
@@ -71,6 +72,7 @@ int main(int argc, char** argv) {
 	cbuild_da_append(&cmd, CBUILD_CARGS_STD("gnu23"));
 	cbuild_da_append(&cmd, "-Iinclude/");
 	cbuild_da_append(&cmd, "--embed-dir=docs/");
+	cbuild_da_append(&cmd, "-march=x86-64-v2");
 	cbuild_da_append(&cmd, "-c");
 	cbuild_da_append(&cmd, BUILD_DIR"/tasks.pm.c");
 	cbuild_da_append_many(&cmd, "-o", CACHE_DIR"/tasks.o");
@@ -83,6 +85,7 @@ int main(int argc, char** argv) {
 	cbuild_da_append(&cmd, CBUILD_CARGS_DEBUG_GDB);
 	cbuild_da_append(&cmd, CBUILD_CARGS_LIBINCLUDE("tree-sitter"));
 	cbuild_da_append(&cmd, CBUILD_CARGS_LIBINCLUDE("pcre2-8"));
+	cbuild_da_append(&cmd, "-march=x86-64-v2");
 	if (!cbuild_dir_walk(CACHE_DIR, cache_walker, .context = &cmd)) return false;
 	cbuild_da_append_many(&cmd, "-o", "tasks.run");
 	if (!cbuild_cmd_run(&cmd)) return 1;

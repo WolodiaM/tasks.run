@@ -1,7 +1,7 @@
 // cbuild.h by WolodiaM
 // License: GPL-3.0-or-later
 //
-// Copyright (C) 2025 WolodiaM
+// Copyright (C) 2025-2026 WolodiaM
 // This program is free software: you can redistribute it and/or modify
 // it under the terms of the GNU General Public License as published by
 // the Free Software Foundation, either version 3 of the License, or
@@ -476,6 +476,7 @@
  *     * `cbuild_ll_prev`.
  *     * `cbuild_ll_head`.
  *     * `cbuild_ll_tail`.
+ *     * `cbuild_ll_get`
  * DynArray.h
  *   - Removed few functions that overlap spans. (@WolodiaM)
  *     * `cbuild_da_set`.
@@ -510,6 +511,15 @@
  *     * `cbuild_sv_to_cstr_malloc`.
  *     * `cbuild_sv_to_cstr_temp`.
  *     * `cbuild_sv_to_cstr_arena`.
+ *   - Added a way to chop by spaces (as reported by `isspace). (@WolodiaM)
+ *     * `cbuild_sv_chop_by_space`.
+ *     * `cbuild_sv_chop_righ_by_space`.
+ *   - Added a way to chop by one of characters from a list. (@WolodiaM)
+ *     * `cbuild_sv_chop_by_delim_any`.
+ *     * `cbuild_sv_chop_right_by_delim_any`.
+ *   - Added a way to chop prefix/suffix. (@WolodiaM).
+ *     * `cbuild_sv_chop_prefix`.
+ *     * `cbuild_sv_chop_suffix`.
  * Term.h
  *   - Added few more styling macro. (@WolodiaM)
  *     * `CBUILD_TERM_NBOLD`.
@@ -591,9 +601,23 @@
  *   - Removed ton of functions that were just aliases to same dynamic
  *     array functions. (@WolodiaM)
  *     * `cbuild_arglist_get`.
+ *   - Added options for flag parser to allow using it for applications
+ *     with subcommands. To do so, you need to setup global arguments, then
+ *     run parser with `subcommands` set to true. This will stop parsing as
+ *     soon as at first positional argument is encountered. But this argument
+ *     would be stored into as lone element in positional arguments array.
+ *     Then you can add more flags specific to this subcommand and run parser
+ *     again with`keep_argv0` and `reset_pargs` set to true, which will not
+ *     overwrite preserved argv0 value and will reset positional arguments
+ *     array before actually parsing. (@WolodiaM)
+ *     * `cbuild_flag_parse`
+ *     * `cbuild_flag_parse_opt`
+ *     * `cbuild_flag_parse_opts_t`
+ *     
  * Arena.h
  *   - Removed `cbuild_arena_free` as it is confusing. (@WolodiaM)
  *     * `cbuild_arena_free`.
+ *   - Changed how arena align addressses up. (@WolodiaM)
  * Map.h
  *   - Complete rewrite. Now it is open-addressing map with double-hashing
  *     to resolve collisions. `splitix64` is used to derive step value
@@ -635,6 +659,9 @@
  *   - `cbuild_shift` now takes argc and then argv. (@WolodiaM)
  *     * `cbuild_shift`.
  *     * `cbuild_shift_expect`.
+ * Compile.h
+ *   - Added `-Wstrict-prototypes` to default warning flags. (@WolodiaM)
+ *   - Fixed `CBUILD_CARGS_LIBIDIR` and `CBUILD_CARGS_LIBLDIR`. (@WolodiaM)
  */
 #ifndef __CBUILD_H__
 #define __CBUILD_H__
@@ -1936,6 +1963,20 @@ CBUILDDEF cbuild_sv_t cbuild_sv_chop_by_delim(cbuild_sv_t* sv, char delim);
 ///
 /// [r:] New string view containing chopped characters. [p:delim] will not be included.
 CBUILDDEF cbuild_sv_t cbuild_sv_chop_right_by_delim(cbuild_sv_t* sv, char delim);
+/// Chop characters from string view starting from the left until one of [p:delim] is found.
+///
+/// * [pl:sv] String view from which data will be chopped. Its size will be reduced.
+/// * [pl:delim] List of delimiter character.
+///
+/// [r:] New string view containing chopped characters. [p:delim] will not be included.
+CBUILDDEF cbuild_sv_t cbuild_sv_chop_by_delim_any(cbuild_sv_t* sv, const char* delim);
+/// Chop characters from string view starting from the right until one of [p:delim] is found.
+///
+/// * [pl:sv] String view from which data will be chopped. Its size will be reduced.
+/// * [pl:delim] List of delimiter character.
+///
+/// [r:] New string view containing chopped characters. [p:delim] will not be included.
+CBUILDDEF cbuild_sv_t cbuild_sv_chop_right_by_delim_any(cbuild_sv_t* sv, const char* delim);
 /// Chop characters from string view starting from the left until [p:delim] is found.
 ///
 /// * [pl:sv] String view from which data will be chopped. Its size will be reduced.
@@ -1977,6 +2018,20 @@ CBUILDDEF cbuild_sv_t cbuild_sv_chop_by_func(cbuild_sv_t* sv,
 /// [r:] new string view containing chopped characters. Delimiter character will not be in any string view.
 CBUILDDEF cbuild_sv_t cbuild_sv_chop_right_by_func(cbuild_sv_t* sv,
 	cbuild_sv_delim_func delim, void* args);
+/// Chop characters from string view starting from the left until character that
+/// is space (as reported by `isspace`) is found.
+///
+/// * [pl:sv] String view from which data will be chopped. Its size will be reduced.
+///
+/// [r:] New string view containing chopped characters. [p:delim] will not be included.
+CBUILDDEF cbuild_sv_t cbuild_sv_chop_by_space(cbuild_sv_t* sv);
+/// Chop characters from string view starting from the right until character that
+/// is space (as reported by `isspace`) is found.
+///
+/// * [pl:sv] String view from which data will be chopped. Its size will be reduced.
+///
+/// [r:] New string view containing chopped characters. [p:delim] will not be included.
+CBUILDDEF cbuild_sv_t cbuild_sv_chop_right_by_space(cbuild_sv_t* sv);
 /// `strcmp` for string view. Fully compatible but extends API. 
 ///
 /// * [r:-2] If size of first string view is smaller.
@@ -1987,8 +2042,12 @@ CBUILDDEF cbuild_sv_t cbuild_sv_chop_right_by_func(cbuild_sv_t* sv,
 CBUILDDEF int cbuild_sv_cmp(cbuild_sv_t a, cbuild_sv_t b);
 /// Check if string view has specific prefix.
 CBUILDDEF bool cbuild_sv_prefix(cbuild_sv_t sv, cbuild_sv_t prefix);
+/// Check if string view has specific prefix and chop it if it is present.
+CBUILDDEF bool cbuild_sv_chop_prefix(cbuild_sv_t* sv, cbuild_sv_t prefix);
 /// Check if string view has specific suffix.
 CBUILDDEF bool cbuild_sv_suffix(cbuild_sv_t sv, cbuild_sv_t suffix);
+/// Check if string view has specific suffix and chop it if it is present.
+CBUILDDEF bool cbuild_sv_chop_suffix(cbuild_sv_t* sv, cbuild_sv_t suffix);
 /// Find specific character in string view.
 ///
 /// [r:] Index of character or `-1`{.c} if not found
@@ -2761,6 +2820,8 @@ CBUILDDEF void* cbuild_ll_prev(void* elem);
 CBUILDDEF void* cbuild_ll_head(void* elem);
 /// Get tail element from linked list.
 CBUILDDEF void* cbuild_ll_tail(void* elem);
+/// Get specific element from linked list
+CBUILDDEF void* cbuild_ll_get(void* elem, size_t i);
 
 /* Proc.h */
 
@@ -3206,7 +3267,7 @@ CBUILDDEF char* cbuild_path_normalize(const char* path);
 /// Enables almost all warnings except `-Wcomments` and `-Woverride-init`.
 #define CBUILD_CARGS_WARN \
 	"-Wall", "-Wextra", "-Wno-comments", "-Wconversion", "-Wcast-align", "-Wvla", \
-	"-Wno-override-init", "-Wshadow"
+	"-Wno-override-init", "-Wshadow", "-Wstrict-prototypes"
 /// Promote all warnings to errors.
 #define CBUILD_CARGS_WERROR           "-Werror"
 /// Setup profiles,
@@ -3236,9 +3297,9 @@ CBUILDDEF char* cbuild_path_normalize(const char* path);
 /// Add library include (`-l`) based on compile-time literal.
 #define CBUILD_CARGS_LIBINCLUDE(lib)  "-l"lib
 /// Add library directories (`-I`) based on compile-time literal.
-#define CBUILD_CARGS_LIBIDIR(src, obj) "-I"src
+#define CBUILD_CARGS_LIBIDIR(src) "-I"src
 /// Add library directories (`-L`) based on compile-time literal.
-#define CBUILD_CARGS_LIBLDIR(src, obj) "-L"obj
+#define CBUILD_CARGS_LIBLDIR(obj) "-L"obj
 /// Set standard based on compile-time literal.
 #define CBUILD_CARGS_STD(std)         "-std="std
 
@@ -3408,6 +3469,8 @@ typedef struct cbuild_arglist_t {
 /// Options for flag parsing.
 ///
 /// * [fl:subcommands] Enables "subcommands" mode. This will just treat first positional argument as end of flags (as for subcommands you should use nested parser).
+/// * [fl:keep_argv0] Store argv0 into context.
+/// * [fl:reset_parts] Reset positional arguments array before parsing.
 struct cbuild_flag_parse_opts_t {
 	union {
 		uint8_t __flags;
@@ -3426,7 +3489,7 @@ struct cbuild_flag_parse_opts_t {
 /// argument count differs from required (uses `exit(1)`).
 /// :::
 #define cbuild_flag_parse(argc, argv, ...)                                           \
-cbuild_flag_parse_opt(argc, argv, (struct cbuild_flag_parse_opts_t){ __VA_ARGS__ }) \
+	cbuild_flag_parse_opt(argc, argv, (struct cbuild_flag_parse_opts_t){ __VA_ARGS__ }) \
 /// Parse flags.
 ///
 /// ::: note
@@ -3729,8 +3792,20 @@ CBUILDDEF void cbuild_arena_base_free(cbuild_arena_t* arena) {
 	__CBUILD_FREE(arena->base);
 	arena->base = NULL;
 }
+#if (defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L) || \
+	(defined (__cplusplus) && __cplusplus >= 201103L) || \
+	defined(_GCC_MAX_ALIGN_T) || defined(__DEFINED_max_align_t)
+	typedef max_align_t cbuild_max_align_t;
+#else
+	// Mirror what clang does because gcc has some special cases for 32-bit systems.
+	typedef union {
+		long long ll __attribute__((__aligned__(__alignof__(long long))));;
+		long double ldb __attribute__((__aligned__(__alignof__(long double))));;
+	} cbuild_max_align_t;
+#endif // Extension check
 CBUILDDEF void* cbuild_arena_malloc(cbuild_arena_t* arena, size_t size) {
-	size_t adj_size = (size | ((2*sizeof(void*)) - 1)) + 1;
+	size_t adj_size = (size + (sizeof(cbuild_max_align_t) - 1)) &
+		~(sizeof(cbuild_max_align_t) - 1);
 	if ((arena->pointer + adj_size) >= arena->capacity) return NULL;
 	void* ptr = (void*)(arena->base + arena->pointer);
 	arena->pointer += adj_size;
@@ -3815,18 +3890,6 @@ CBUILDDEF void __cbuild_allocator_arena_free(cbuild_allocator_t* self, void* ptr
 	CBUILD_UNUSED(self);
 	CBUILD_UNUSED(ptr);
 }
-CBUILDDEF void* __cbuild_allocator_temp_malloc(cbuild_allocator_t* self, size_t size) {
-	CBUILD_UNUSED(self);
-	return cbuild_temp_malloc(size);
-}
-CBUILDDEF void* __cbuild_allocator_temp_realloc(cbuild_allocator_t* self, void* ptr, size_t size) {
-	CBUILD_UNUSED(self);
-	return cbuild_temp_realloc(ptr, size);
-}
-CBUILDDEF void __cbuild_allocator_temp_free(cbuild_allocator_t* self, void* ptr) {
-	CBUILD_UNUSED(self);
-	CBUILD_UNUSED(ptr);
-}
 CBUILDDEF void* __cbuild_allocator_libc_malloc(cbuild_allocator_t* self, size_t size) {
 	CBUILD_UNUSED(self);
 	return malloc(size);
@@ -3855,11 +3918,7 @@ CBUILDDEF cbuild_allocator_t cbuild_allocator_from_libc(void) {
 	};
 }
 CBUILDDEF cbuild_allocator_t cbuild_allocator_from_temp(void) {
-	return (cbuild_allocator_t){
-		.malloc = __cbuild_allocator_temp_malloc,
-		.realloc = __cbuild_allocator_temp_realloc,
-		.free = __cbuild_allocator_temp_free,
-	};
+	return cbuild_allocator_from_arena(cbuild_temp_arena());
 }
 
 /* Temp.h */
@@ -3991,6 +4050,32 @@ cbuild_sv_t cbuild_sv_chop_right_by_delim(cbuild_sv_t* sv, char delim) {
 	}
 	return cbuild_sv_chop(sv, sv->size);
 }
+cbuild_sv_t cbuild_sv_chop_by_delim_any(cbuild_sv_t* sv, const char* delim) {
+	size_t i;
+	for (i = 0; i < sv->size; i++) {
+		if (strchr(delim, sv->data[i]) != NULL) break;
+	}
+	cbuild_sv_t ret = { .data = sv->data, .size = i };
+	sv->data += (i + 1);
+	sv->size -= CBUILD_MIN((i + 1), sv->size);
+	return ret;
+}
+cbuild_sv_t cbuild_sv_chop_right_by_delim_any(cbuild_sv_t* sv, const char* delim) {
+	ssize_t i;
+	for (i = (ssize_t)sv->size; i > 0; i--) {
+		if (strchr(delim, sv->data[i - 1]) != NULL) break;
+	}
+	i--;
+	if (i == -1) {
+		cbuild_sv_t ret = *sv;
+		sv->size = 0;
+		return ret;
+	} else {
+		cbuild_sv_t ret = { .data = &sv->data[i + 1], .size = sv->size - (size_t)(i + 1) };
+		sv->size = (size_t)i;
+		return ret;
+	}
+}
 cbuild_sv_t cbuild_sv_chop_by_sv(cbuild_sv_t* sv, cbuild_sv_t delim) {
 	if(delim.size == 0 || delim.size > sv->size) {
 		return cbuild_sv_from_parts(sv->data, 0);
@@ -4059,6 +4144,16 @@ cbuild_sv_t cbuild_sv_chop_right_by_func(cbuild_sv_t* sv,
 	sv->size = (size_t)i;
 	return cbuild_sv_from_parts(sv->data + i + 1, tmp - ((size_t)i + 1));
 }
+CBUILDDEF bool __cbuild_sv_chop_by_space_delim(const cbuild_sv_t* sv, size_t i, void* args) {
+	CBUILD_UNUSED(args);
+	return isspace(sv->data[i]);
+}
+cbuild_sv_t cbuild_sv_chop_by_space(cbuild_sv_t* sv) {
+	return cbuild_sv_chop_by_func(sv, __cbuild_sv_chop_by_space_delim, NULL);
+}
+cbuild_sv_t cbuild_sv_chop_right_by_space(cbuild_sv_t* sv) {
+	return cbuild_sv_chop_right_by_func(sv, __cbuild_sv_chop_by_space_delim, NULL);
+}
 int cbuild_sv_cmp(cbuild_sv_t a, cbuild_sv_t b) {
 	if(a.size < b.size) {
 		return -2;
@@ -4081,6 +4176,20 @@ bool cbuild_sv_prefix(cbuild_sv_t sv, cbuild_sv_t prefix) {
 		return false;
 	}
 	return cbuild_sv_cmp(cbuild_sv_from_parts(sv.data, prefix.size), prefix) == 0;
+}
+bool cbuild_sv_chop_prefix(cbuild_sv_t* sv, cbuild_sv_t prefix) {
+	if (cbuild_sv_prefix(*sv, prefix)) {
+		cbuild_sv_chop(sv, prefix.size);
+		return true;
+	}
+	return false;
+}
+bool cbuild_sv_chop_suffix(cbuild_sv_t* sv, cbuild_sv_t suffix) {
+	if (cbuild_sv_suffix(*sv, suffix)) {
+		cbuild_sv_chop_right(sv, suffix.size);
+		return true;
+	}
+	return false;
 }
 bool cbuild_sv_suffix(cbuild_sv_t sv, cbuild_sv_t suffix) {
 	if(sv.size < suffix.size) {
@@ -4472,7 +4581,7 @@ invalid:
 	if(idx != NULL) *idx = ret;
 	return false;
 }
-CBUILDDEF char* cbuild_sv_to_cstr(cbuild_allocator_t a, cbuild_sv_t sv) {
+char* cbuild_sv_to_cstr(cbuild_allocator_t a, cbuild_sv_t sv) {
 	char* buff = a.malloc(&a, sv.size + 1);
 	cbuild_assert(buff != NULL, "Allocation failed.\n");
 	memcpy(buff, sv.data, sv.size);
@@ -4753,6 +4862,12 @@ CBUILDDEF void* cbuild_ll_tail(void* elem) {
 		tail = __cbuild_ll_get_state(tail)->next;
 	}
 	return tail;
+}
+CBUILDDEF void* cbuild_ll_get(void* elem, size_t i) {
+	size_t cnt = 0;
+	void* e = cbuild_ll_head(elem);
+	while (e != NULL && cnt < i) { e = cbuild_ll_next(e); cnt++; }
+	return e;
 }
 
 /* Proc.h */
@@ -6343,7 +6458,7 @@ CBUILDDEF void cbuild_flag_print_help(void) {
 	name_len = CBUILD_MIN(name_len, 30); // 30 is just arbitrary number.
 	// Print ungrouped arguments and collect list of groups
 	cbuild_arglist_t groups = {0};
-	__CBUILD_PRINT("Options:\n");
+	__CBUILD_PRINT("Flags:\n");
 	cbuild_span_foreach(&__cbuild_flag_context.flags, flag) {
 		if (flag->spec.group == NULL) {
 			char* desc = __cbuild_flag_fmt_flag(flag, name_len);
@@ -6406,6 +6521,8 @@ CBUILDDEF bool cbuild_glob_compile_opt(cbuild_glob_t* glob, const char* pattern,
 		PARSE_CHAR_CLASS,
 		PARSE_CHAR_CLASS_FIRST,
 		PARSE_CHAR_CLASS_AFTER_LAST,
+		PARSE_ASTERISK,
+		PARSE_DOUBLE_ASTERISK,
 	} state = PARSE_NORMAL;
 	if (!opts.partial_match) cbuild_da_append(&regex, '^');
 	for(const char* pptr = pattern; *pptr != '\0'; pptr++) {
@@ -6432,6 +6549,24 @@ CBUILDDEF bool cbuild_glob_compile_opt(cbuild_glob_t* glob, const char* pattern,
 			state = PARSE_CHAR_CLASS; // Clears GPST_CHAR_CLASS_FIRST
 			continue;
 		}
+		if (state == PARSE_ASTERISK) {
+			if (*pptr == '*') {
+				state = PARSE_DOUBLE_ASTERISK;
+				continue;
+			} else {
+				cbuild_sb_append_cstr(&regex, "[^/]*");
+				state = PARSE_NORMAL;
+			}
+		}
+		if (state == PARSE_DOUBLE_ASTERISK) {
+			state = PARSE_NORMAL;
+			if (*pptr == '/') {
+				cbuild_sb_append_cstr(&regex, "(.*/)?");
+				continue;
+			} else {
+				cbuild_sb_append_cstr(&regex, "[^/]*");
+			}
+		}
 		switch(*pptr) {
 		case '#': {
 			state = PARSE_ESCAPE;
@@ -6445,7 +6580,7 @@ CBUILDDEF bool cbuild_glob_compile_opt(cbuild_glob_t* glob, const char* pattern,
 			state = PARSE_CHAR_CLASS_AFTER_LAST;
 		} break;
 		case '*': {
-			cbuild_sb_append_cstr(&regex, ".*");
+			state = PARSE_ASTERISK;
 		} break;
 		case '?': {
 			cbuild_da_append(&regex, '.');
@@ -6466,6 +6601,9 @@ CBUILDDEF bool cbuild_glob_compile_opt(cbuild_glob_t* glob, const char* pattern,
 			cbuild_da_append(&regex, *pptr);
 		} break;
 		}
+	}
+	if (state == PARSE_ASTERISK) {
+		cbuild_sb_append_cstr(&regex, "[^/]*");
 	}
 	if (!opts.partial_match) cbuild_da_append(&regex, '$');
 	cbuild_sb_append_null(&regex);

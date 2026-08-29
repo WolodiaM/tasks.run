@@ -13,24 +13,7 @@ static inline bool has_color(void) {
 	// and it is more complex than I want to write here.
 	return true;
 }
-bool cbuild_sv_chop_prefix(cbuild_sv_t* sv, cbuild_sv_t prefix) {
-	if (cbuild_sv_prefix(*sv, prefix)) {
-		cbuild_sv_chop(sv, prefix.size);
-		return true;
-	}
-	return false;
-} 
-cbuild_sv_t cbuild_sv_chop_by_delim_any(cbuild_sv_t* sv, const char* chars) {
-	size_t i;
-	for (i = 0; i < sv->size; i++) {
-		if (strchr(chars, sv->data[i]) != NULL) break;
-	}
-	cbuild_sv_t ret = { .data = sv->data, .size = i };
-	sv->data += (i + 1);
-	sv->size -= (i + 1);
-	return ret;
-}
-// API
+// API for macro
 cbuild_sv_t pm_get_arg(pm_args_t* args, cbuild_sv_t name) {
 	cbuild_span_foreach(args, a) if (cbuild_sv_cmp(a->name, name) == 0) return a->val;
 	return (cbuild_sv_t){0};
@@ -46,75 +29,62 @@ pm_loc_t pm_loc_set_file(pm_loc_t loc, cbuild_sv_t filename) {
 	loc.file = filename;
 	return loc;
 }
-bool pm_load_macro_opt(pm_ctx_t* ctx, const char* file, const char* cache,
-	struct pm_load_macro_opts_t opts) {
-	// Check if rebuild is actually necessary
-	int check = cbuild_compare_mtime(cache, file);
-	if (check < 0) return false;
-	if (opts.force || check > 0) {
-		// Append some basic flags to command
-		cbuild_cmd_t cmd = {0};
-		cbuild_da_append(&cmd, CC);
-		cbuild_da_append_many(&cmd, CBUILD_CARGS_WARN);
-		cbuild_da_append(&cmd, "-O3");
-		cbuild_da_append(&cmd, CBUILD_CARGS_STD("gnu99"));
-		cbuild_da_append_many(&cmd, "-fPIC", "-shared");
-		if (opts.cb) opts.cb(&cmd);
-		cbuild_da_append(&cmd, file);
-		cbuild_da_append_many(&cmd, "-o", cache);
-		if (!cbuild_cmd_run(&cmd, .procs = opts.procs)) {
-			cbuild_da_clear(&cmd);
-			return false;
-		}
-		cbuild_da_clear(&cmd);
-	}
-	void* handle = dlopen(cache, RTLD_NOW);
-	cbuild_assert(handle, "Could not open dlib '%s'.\ndlerror() = \"%s\".\n", cache, dlerror());
-	procmacro_t* macro = dlsym(handle, "MACRO");
-	cbuild_assert(macro, "Could load macro table ('MACRO') from dlib '%s'.\ndlerror() = \"%s\".\n", cache, dlerror());
-	for (procmacro_t* m = macro; m->func; m++) {
-		ctx->max_priority = CBUILD_MAX(ctx->max_priority, m->priority);
-	}
-	cbuild_da_append(&ctx->macro, macro);
-	return true;
+void pm_gen(cbuild_sb_t* out, size_t indent, const char* str) {
+	for (size_t i = 0; i < indent; i++) cbuild_da_append(out, '\t');
+	cbuild_sb_append_cstr(out, str);
 }
-// NOTE: Seems to be mandated to 16 by standard
-#define PM_CTOK_MAX_RAW_STRING_DELIM 16
-struct pm_ctok_t {
-	// NOTE: Apps should not rely on 'extra' fields, as it is just additional
-	// internal state of parser.
-	enum : int {
-		// Default state - Code.
-		PM_CTOK_CODE = 0,
-		// Preprocessor directive.
-		PM_CTOK_PREPROC,
-		// String literal.
-		PM_CTOK_STR,
-		// Character literal.
-		PM_CTOK_CHAR,
-		// C++-style comment.
-		PM_CTOK_COMMENT,
-		// C-style comment.
-		PM_CTOK_LCOMMENT,
-		// GNU raw string.
-		PM_CTOK_RSTR,
-	} mode;
-	int16_t extra; // Used as extra state. Setting it to -1 will queue reset.
-	union {
-		// A lot of values here are prefixed with 'no'. It means that they are
-		// inverted booleans ('0'/'false' is true, '1'/'true' is false).
-		struct {
-			uint16_t no_indent  : 1; // Spacing before first character on line.
-			uint16_t prev_ident : 1; // Previous character was a space. Used only in 'CODE'.
-			uint16_t : 14;
-		};
-		uint16_t flags;
-	};
-	size_t idx;
-	size_t raw_delim_idx;
-	char raw_delim[PM_CTOK_MAX_RAW_STRING_DELIM + 1];
-};
-const char* pm_ctok_mode_name[] = {
+void pm_genf(cbuild_sb_t* out, size_t indent, const char* fmt, ...) {
+	for (size_t i = 0; i < indent; i++) cbuild_da_append(out, '\t');
+	va_list args;
+	va_start(args, fmt);
+	cbuild_sb_vappendf(out, fmt, args);
+	va_end(args);
+}
+void pm_genl(cbuild_sb_t* out, size_t indent, const char* str) {
+	for (size_t i = 0; i < indent; i++) cbuild_da_append(out, '\t');
+	cbuild_sb_append_cstr(out, str);
+	cbuild_da_append(out, '\n');
+}
+void pm_genlf(cbuild_sb_t* out, size_t indent, const char* fmt, ...) {
+	for (size_t i = 0; i < indent; i++) cbuild_da_append(out, '\t');
+	va_list args;
+	va_start(args, fmt);
+	cbuild_sb_vappendf(out, fmt, args);
+	va_end(args);
+	cbuild_da_append(out, '\n');
+}
+void pm_error_loc(cbuild_sv_t text, pm_loc_t loc, const char* fmt, ...) {
+	va_list args;
+	va_start(args, fmt);
+	const char* nfmt = NULL;
+	if (has_color()) {
+		nfmt = cbuild_temp_sprintf(CBuildSVFmt":%zu:%zu: "
+			CBUILD_TERM_FG(CBUILD_TERM_RED)"error:"CBUILD_TERM_RESET" Proc-macro: %s\n",
+			CBuildSVArg(loc.file), loc.line, loc.column, fmt);
+	} else {
+		nfmt = cbuild_temp_sprintf(CBuildSVFmt":%zu:%zu: error: Proc-macro: %s\n",
+			CBuildSVArg(loc.file), loc.line, loc.column, fmt);
+	}
+	vprintf(nfmt, args);
+	va_end(args);
+	size_t l = 1;
+	while (text.size > 0) {
+		cbuild_sv_t line = cbuild_sv_chop_by_delim(&text, '\n');
+		if (l == loc.line) {
+			printf(" %4zu | ", loc.line);
+			cbuild_span_foreach(&line, c) {
+				if (*c == '\t') printf(" ");
+				else printf("%c", *c);
+			}
+			printf("\n");
+			printf(" %4zu | %*s^\n", loc.line, (int)(loc.column - 1), "");
+			break;
+		}
+		l++;
+	}
+}
+// CTok tokenizer
+const char* pm_ctok_mode_name[PM_CTOK_MODES_COUNT] = {
 	[PM_CTOK_CODE] = "CODE",
 	[PM_CTOK_PREPROC] = "PREPROCESSOR",
 	[PM_CTOK_STR] = "STRING",
@@ -287,35 +257,41 @@ int pm_ctok_next(cbuild_sv_t* text, struct pm_ctok_t *ctx) {
 	}
 	return ch;
 }
-void pm_error_loc(cbuild_sv_t text, pm_loc_t loc, const char* fmt, ...) {
-	va_list args;
-	va_start(args, fmt);
-	const char* nfmt = NULL;
-	if (has_color()) {
-		nfmt = cbuild_temp_sprintf(CBuildSVFmt":%zu:%zu: "
-			CBUILD_TERM_FG(CBUILD_TERM_RED)"error:"CBUILD_TERM_RESET" Proc-macro: %s\n",
-			CBuildSVArg(loc.file), loc.line, loc.column, fmt);
-	} else {
-		nfmt = cbuild_temp_sprintf(CBuildSVFmt":%zu:%zu: error: Proc-macro: %s\n",
-			CBuildSVArg(loc.file), loc.line, loc.column, fmt);
-	}
-	vprintf(nfmt, args);
-	va_end(args);
-	size_t l = 1;
-	while (text.size > 0) {
-		cbuild_sv_t line = cbuild_sv_chop_by_delim(&text, '\n');
-		if (l == loc.line) {
-			printf(" %4zu | ", loc.column);
-			cbuild_span_foreach(&line, c) {
-				if (*c == '\t') printf(" ");
-				else printf("%c", *c);
-			}
-			printf("\n");
-			printf(" %4zu | %*s^\n", loc.column, (int)(loc.column - 1), "");
-			break;
+// API for buildsystem
+bool pm_load_macro_opt(pm_ctx_t* ctx, const char* file, const char* cache,
+	struct pm_load_macro_opts_t opts) {
+	// Check if rebuild is actually necessary
+	int check = cbuild_compare_mtime(cache, file);
+	if (check < 0) return false;
+	if (opts.force || check > 0) {
+		// Append some basic flags to command
+		cbuild_cmd_t cmd = {0};
+		cbuild_da_append(&cmd, CC);
+		cbuild_da_append_many(&cmd, CBUILD_CARGS_WARN);
+		cbuild_da_append(&cmd, "-O3");
+		cbuild_da_append(&cmd, CBUILD_CARGS_STD("gnu99"));
+		cbuild_da_append_many(&cmd, "-fPIC", "-shared");
+		if (opts.cb) opts.cb(&cmd);
+		cbuild_da_append(&cmd, file);
+		cbuild_da_append_many(&cmd, "-o", cache);
+		if (!cbuild_cmd_run(&cmd, .procs = opts.procs)) {
+			cbuild_da_clear(&cmd);
+			return false;
 		}
-		l++;
+		cbuild_da_clear(&cmd);
 	}
+	void* handle = dlopen(cache, RTLD_NOW);
+	cbuild_assert(handle, "Could not open dlib '%s'.\ndlerror() = \"%s\".\n", cache, dlerror());
+	procmacro_t* macro = dlsym(handle, "MACRO");
+	cbuild_assert(macro, "Could load macro table ('MACRO') from dlib '%s'.\ndlerror() = \"%s\".\n", cache, dlerror());
+	pm_load_macro_raw(ctx, macro);
+	return true;
+}
+void pm_load_macro_raw(pm_ctx_t* ctx, procmacro_t* macro) {
+	for (procmacro_t* m = macro; m->func; m++) {
+		ctx->max_priority = CBUILD_MAX(ctx->max_priority, m->priority);
+	}
+	cbuild_da_append(&ctx->macro, macro);
 }
 // Macro use this syntax: '@pm[name_of_macro](args_of_macro)'.
 struct parser_ctx_t {
@@ -414,6 +390,7 @@ bool pm_parse_arg_body(char ch, cbuild_sv_t text, struct parser_ctx_t* parser, i
 			parser->loc.line++;
 			parser->loc.column = 0;
 			parser->macro = next;
+			parser->chunk->args.num_lines++;
 			return true;
 		} else if (isspace(ch)) {
 			parser->macro = next;
@@ -549,6 +526,8 @@ bool pm_queue_file(pm_ctx_t* ctx, const char* in, const char* out, bool force) {
 				parser.chunk->type = PM_CHUNK_MACRO;
 				parser.chunk->args.loc = parser.loc;
 				parser.chunk->args.loc.column -= 3;
+				parser.chunk->args.text = text;
+				parser.chunk->args.num_lines = 1;
 				parser.acc.size = 0;
 				parser.acc.data = &text.data[parser.ctok.idx];
 				// Actually do parsing for this step
@@ -680,6 +659,7 @@ bool pm_queue_file(pm_ctx_t* ctx, const char* in, const char* out, bool force) {
 				} else if (ch == '\n') {
 					parser.loc.line++;
 					parser.loc.column = 0;
+					parser.chunk->args.num_lines++;
 					continue;
 				} else if (isspace(ch)) {
 					continue;
@@ -691,6 +671,7 @@ bool pm_queue_file(pm_ctx_t* ctx, const char* in, const char* out, bool force) {
 				if (ch == '\n') {
 					parser.loc.line++;
 					parser.loc.column = 0;
+					parser.chunk->args.num_lines++;
 					continue;
 				} else if (isspace(ch)) {
 					continue;
@@ -725,6 +706,7 @@ bool pm_queue_file(pm_ctx_t* ctx, const char* in, const char* out, bool force) {
 				} else if (ch == '\n') {
 					parser.loc.line++;
 					parser.loc.column = 0;
+					parser.chunk->args.num_lines++;
 					continue;
 				} else if (isspace(ch)) {
 					continue;
@@ -734,6 +716,11 @@ bool pm_queue_file(pm_ctx_t* ctx, const char* in, const char* out, bool force) {
 				if (ch == '\n') {
 					parser.loc.line++;
 					parser.loc.column = 0;
+					parser.chunk->args.num_lines++;
+					continue;
+				} else if (ch == ')') {
+					pm_parser_rollback_nonl(&parser);
+					parser.macro = 6;
 					continue;
 				} else if (isspace(ch)) {
 					continue;
@@ -777,6 +764,7 @@ bool pm_queue_file(pm_ctx_t* ctx, const char* in, const char* out, bool force) {
 				if (ch == '\n') {
 					parser.loc.line++;
 					parser.loc.column = 0;
+					parser.chunk->args.num_lines++;
 					continue;
 				} else if (isspace(ch)) {
 					continue;
@@ -790,6 +778,7 @@ bool pm_queue_file(pm_ctx_t* ctx, const char* in, const char* out, bool force) {
 				if (ch == '\n') {
 					parser.loc.line++;
 					parser.loc.column = 0;
+					parser.chunk->args.num_lines++;
 					continue;
 				} else if (isspace(ch)) {
 					continue;
@@ -801,6 +790,7 @@ bool pm_queue_file(pm_ctx_t* ctx, const char* in, const char* out, bool force) {
 				if (ch == '\n') {
 					parser.loc.line++;
 					parser.loc.column = 0;
+					parser.chunk->args.num_lines++;
 					continue;
 				} else if (isspace(ch)) {
 					continue;
@@ -879,7 +869,7 @@ bool pm_run(pm_ctx_t* ctx) {
 					if (c->macro->decorator == PM_DEC_NONE) {
 						((pm_dn_func)(c->macro->func))(c->args, &tmp);
 						pm_loc_t next = c->args.loc;
-						next.line++;
+						next.line += c->args.num_lines;
 						next.column = 1;
 						pm_adjust_loc(&tmp, next);
 					} else if (c->macro->decorator == PM_DEC_STRUCT) {
