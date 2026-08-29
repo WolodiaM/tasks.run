@@ -886,12 +886,23 @@ int eval_dsl(task_t* task) {
 	if (args == NULL) return 0;
 	dsl_stack_t stack = {0};
 	cbuild_sv_t DSL = cbuild_sv_from_cstr(args->data[0]);
-	#define ensure(n)                                                                 \
-		if (stack.size < (n)) {                                                         \
-			cbuild_log_error(                                                             \
-				"Filter DSL: Stack underflow during operation '"CBuildSVFmt"' (%zu < %d).", \
-				CBuildSVArg(tok), stack.size, (int)(n));                                    \
-			return -1;                                                                    \
+	cbuild_sv_t DSLC = DSL;
+	#define print_loc(offset)                            \
+		do {                                               \
+			printf(CBuildSVFmt"\n", CBuildSVArg(DSLC));      \
+			size_t limit = DSLC.size - DSL.size - (offset);  \
+			if (limit > 0) limit -= 1;                       \
+			if (DSL.size > 0) limit -= 1;                    \
+			for (size_t i = 0; i < limit; i++) putchar(' '); \
+			printf("^\n");                                   \
+		} while(0)
+	#define ensure(n)                                                                  \
+		if (stack.size < (n)) {                                                          \
+			cbuild_log_error(                                                              \
+				"Filter DSL: Stack underflow during operation '"CBuildSVFmt"' (%zu < %zu).", \
+				CBuildSVArg(tok), stack.size, (size_t)(n));                                  \
+			print_loc(0);                                                                  \
+			return -1;                                                                     \
 		}
 	// 'tok' must be '&tok'. It is added to show that this macro modify that variables.
 	#define numarg(tok)                                                                \
@@ -901,6 +912,7 @@ int eval_dsl(task_t* task) {
 			if (!sv_is_num(tok)) {                                                         \
 				cbuild_log_error("Filter DSL: '"CBuildSVFmt"' requires a numeric argument.", \
 					CBuildSVArg(__dsl_keyword_tok));                                           \
+				print_loc((tok)->size - 1);                                                  \
 				return -1;                                                                   \
 			}                                                                              \
 			__dsl_numarg_ret = sv_as_num(tok);                                             \
@@ -992,6 +1004,7 @@ int eval_dsl(task_t* task) {
 			cbuild_da_append(&stack, false);
 		} else {
 			cbuild_log_error("Filter DSL: Invalid keyword '"CBuildSVFmt"'", CBuildSVArg(tok));
+			print_loc(0);
 			return -1;
 		}
 	}
@@ -1000,6 +1013,7 @@ int eval_dsl(task_t* task) {
 	cbuild_da_clear(&stack);
 	#undef ensure
 	#undef numarg
+	#undef print_loc
 	return top == true ? 0 : 1;
 }
 #pragma endregion
