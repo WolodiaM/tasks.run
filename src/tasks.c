@@ -974,6 +974,8 @@ int eval_dsl(task_t* task) {
 			cbuild_da_append(&stack, ST_CLOSED);
 		} else if (cbuild_sv_cmp(tok, cbuild_sv_from_lit("hold")) == 0) {
 			cbuild_da_append(&stack, ST_HOLD);
+		} else if (cbuild_sv_cmp(tok, cbuild_sv_from_lit("tags")) == 0) {
+			cbuild_da_append(&stack, task->tags.size);
 		} else if (sv_is_num(&tok)) {
 			uint64_t num = sv_as_num(&tok);
 			cbuild_da_append(&stack, num);

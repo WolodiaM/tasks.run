@@ -32,6 +32,7 @@ Filter DSL:
       * `open`: Push value of ST_OPEN on stack.
       * `closed`: Push value of ST_CLOSED on stack.
       * `hold`: Push value of ST_HOLD on stack.
+      * `tags`: Number of tags for this task.
     - Values:
       * 'priority': Push literal numerical value of task priority on stack.
       * 'status': Push numerical value which encodes task status. Exact value
